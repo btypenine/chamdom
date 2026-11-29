@@ -167,6 +167,13 @@
     "https://cryptobriefing.com/bitcoin-falls-23-november-2026-bear-market/"
    ],
    "confirmed": false
+  },
+  {
+   "at": "2026-11-29T22:33:00+09:00",
+   "btcMove": "엔진 BTC 24h 변화 -0.64%→+0.99%(1시간 사이), BTC 2시간 +1.70%(엔진 btcFlow)",
+   "summary": "일요일 밤 BTC 반등(약 59.8k). 숏 9건 미실현 -6 USDT 수준. 원인 뉴스 확인 못함(검색 결과가 예전 기사뿐) — 추정: 주말 저유동성 반등",
+   "sources": [],
+   "confirmed": false
   }
  ]
 }
