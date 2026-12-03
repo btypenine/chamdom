@@ -207,6 +207,13 @@
     "https://finscans.com/news/2026/12/03/bitcoin-slips-to-55768-as-nsa-urges-quantum-security"
    ],
    "confirmed": true
+  },
+  {
+   "at": "2026-12-03T21:33:00+09:00",
+   "btcMove": "엔진 BTC 24h 변화 -11.51%→-13.52%(1시간 사이), btcFlow -3.18%, 국면 하락 지속",
+   "summary": "하락 추가 진행(1시간 약 -2% 추정). 숏 실보유 9건(미실현 -6.9), 오늘 실주문 +41.2 USDT. 이 시각 새 원인 뉴스 확인 못함(검색 결과가 예전 기사뿐) — 추정: 19:33 메모의 '양자 위험' 우려·연준 인상 베팅 속 위험회피 매도 지속",
+   "sources": [],
+   "confirmed": false
   }
  ]
 }
