@@ -1,28 +1,56 @@
 # -*- coding: utf-8 -*-
-"""bt-lab 실험 17: 주간 멈춤 판정 시점 — 4시간봉 종가 판정(실험 16) vs 봉 안 최악가 판정 (4시간봉 2년, 상장폐지 포함)
-계기: 실제 엔진은 계속 지켜보므로 4시간봉 종가보다 빨리(더 나쁜 값에서도) 멈출 수 있음. 1시간봉 대신 4시간봉 고가·저가로 위아래 한계를 잡음
- - 종가 판정·종가 정리: 실험 16 과 같음(늦게 잡히는 쪽)
- - 최악가 판정: 각 종목의 봉 안 가장 불리한 값(롱=저가, 숏=고가)을 모두 더해 문턱에 닿으면 멈춤 → 실제보다 일찍·자주 멈추는 쪽(보수적)
-   · 정리 가격: 그 봉 종가 / 각 종목 봉 안 최악가(가장 나쁜 체결)
- - 문턱 -7·-8·-9%, 묶음3·위아래7 과 묶음7·위아래10
+"""bt-lab 실험 18: 익절 지점에서 바로 팔지 않고 '추적 익절'로 바꾸면 나은가 (대표님 요청 12-03 20:01)
+요청: "수익권에 들어서면 익절 기준에서 바로 익절하지 말고 관찰하다가 많이 오르면 쭉 유지하고, 최고 수익률에서 특정 수치만큼 낮아졌을 때 익절하면 더 좋지 않나?"
+실험 8 의 '추적 손절(+1.5% 뒤 1.0% 간격)'은 익절 전부터 따라붙어 이긴 거래를 일찍 끊었음(거래당 -0.076%). 이번에는 익절 지점에 닿은 뒤에만 추적으로 바뀜 → 다른 질문.
+방법: 실험 8 과 같은 틀(실제 선물 15분봉, 학습 20일 → 다음 5일, 거래대금 상위 40종목, 한 계좌처럼 시간순, 수수료 0.05%x2 + 밀림 0.02%x2, 1회 50 USDT)
+- 익절 지점에 닿으면: 최고가를 익절 가격으로 두고 그 아래 '간격'%에 손절선을 올림(그 봉 종가가 손절선 아래면 그 봉 종가로 정리)
+- 다음 봉부터: 먼저 저가가 손절선에 닿았는지 보고(시가가 이미 아래면 시가로) → 아니면 최고가 갱신·손절선 올림(보수적인 순서)
+- 원래 최대 보유 시간이 지나면 종가로 정리 · '절반만' = 익절에서 절반 정리, 나머지 절반만 추적
+- 추적 정리는 시장가라 밀림을 더 얹은 경우도 봄(+0.1%, +0.3%)
 분석 전용 — 봇 동작에는 영향 없음
 """
-import io, math, os, re, time, zipfile, json
+import io, json, math, os, random, sys, time, zipfile, zlib
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
-import numpy as np
+from datetime import date, datetime, timedelta, timezone
+import multiprocessing as mp
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "bot"))
 import requests
+import chamdom_bot as cb
+import binance_bot as bb
 
 SELFTEST = os.environ.get("LAB_SELFTEST") == "1"
 ARCH = "https://data.binance.vision/data/futures/um"
-LIST = "https://s3-ap-northeast-1.amazonaws.com/data.binance.vision"
-BAR = 4 * 3600 * 1000
-DB = 6                      # 하루 = 4시간봉 6개
-COST = 2 * (0.0005 + 0.0002)
-SKIP = re.compile(r"^(USDC|FDUSD|TUSD|BUSD|DAI|USDP|USDE|USD1|PYUSD|EUR|BTCDOM|DEFI|XRP|1000XRP|BLUEBIRD|FOOTBALL)USDT$")
-MONTHS_BACK = 24
+SPOT = "https://data-api.binance.vision/api/v3/klines"
+TF_MS = 15 * 60 * 1000
+TRAIN, STEP, WARM = (600, 200, 150) if SELFTEST else (1920, 480, 300)
+TOPN = 8 if SELFTEST else 40
+NOTIONAL = 50.0
+FEE, SLIP = bb.FEE, bb.SLIP
+DAYS_BACK = 134
+REG_BARS, REG_UP, REG_DOWN = 96, 1.5, -1.5
+FLOW_BARS = 8
+BETA_BARS = 300 if SELFTEST else 672
+
+CANDS = """BTCUSDT ETHUSDT SOLUSDT BNBUSDT DOGEUSDT ADAUSDT LINKUSDT AVAXUSDT LTCUSDT BCHUSDT SUIUSDT TRXUSDT DOTUSDT
+NEARUSDT APTUSDT ARBUSDT OPUSDT UNIUSDT AAVEUSDT FILUSDT INJUSDT TAOUSDT HYPEUSDT ENAUSDT WLDUSDT 1000PEPEUSDT
+1000SHIBUSDT 1000BONKUSDT WIFUSDT TONUSDT ZECUSDT XMRUSDT XLMUSDT HBARUSDT ONDOUSDT SEIUSDT TIAUSDT FETUSDT ATOMUSDT
+ETCUSDT CRVUSDT LDOUSDT PENGUUSDT FARTCOINUSDT VIRTUALUSDT TRUMPUSDT PUMPUSDT ASTERUSDT XPLUSDT PAXGUSDT
+1000LUNCUSDT ACEUSDT AKEUSDT ARIAUSDT BARDUSDT BLESSUSDT BTWUSDT BULLAUSDT CYBERUSDT DODOXUSDT ELSAUSDT ENSOUSDT
+EVAAUSDT HUMAUSDT ICNTUSDT IDOLUSDT IRYSUSDT KERNELUSDT LISTAUSDT LITUSDT MAGMAUSDT MMTUSDT NAORISUSDT NIGHTUSDT
+ORCAUSDT PHAROSUSDT PIEVERSEUSDT PIPPINUSDT PROMUSDT RAREUSDT SENTUSDT SKYAIUSDT SKYUSDT VVVUSDT XAUTUSDT ZILUSDT
+ZKCUSDT ZKPUSDT""".split()
+
+# 전략 모양(익절·손절·보유) 후보 묶음. base = 지금 봇 그대로
+SPACES = {
+    "base": {"tp": list(cb.TP_CHOICES), "sl": list(cb.SL_CHOICES), "hold": list(cb.HOLD_CHOICES)},
+}
+
+D = {}            # sym -> {"o","h","l","c","q","ok"} (전체 시간축에 맞춘 배열)
+T = []            # 시간축(ms)
+SRC = {"name": "선물 자료실"}
 
 
+# ---------------- 시세 받기 ----------------
 def fetch(url, tries=3):
     for a in range(tries):
         try:
@@ -37,355 +65,458 @@ def fetch(url, tries=3):
     return None
 
 
-def list_symbols():
-    out, marker = [], ""
-    for _ in range(20):
-        c = fetch(f"{LIST}?delimiter=/&prefix=data/futures/um/monthly/klines/" + (f"&marker={marker}" if marker else ""))
-        if not c:
-            break
-        x = c.decode("utf-8", "replace")
-        out += re.findall(r"<Prefix>data/futures/um/monthly/klines/([A-Z0-9]+)/</Prefix>", x)
-        m = re.search(r"<NextMarker>([^<]+)</NextMarker>", x)
-        if "<IsTruncated>true</IsTruncated>" not in x or not m:
-            break
-        marker = m.group(1)
-    return sorted(set(s for s in out if s.endswith("USDT") and not SKIP.match(s)))
-
-
-def rows_of(content, cols):
-    out = []
+def parse_zip(content):
+    rows = []
     try:
         with zipfile.ZipFile(io.BytesIO(content)) as z:
             for name in z.namelist():
                 with z.open(name) as f:
                     for line in io.TextIOWrapper(f, "utf-8"):
                         p = line.strip().split(",")
-                        if len(p) <= max(cols) or not p[0][:1].isdigit():
+                        if len(p) < 8 or not p[0][:1].isdigit():
                             continue
                         t = int(p[0])
                         if t > 10 ** 14:
                             t //= 1000
-                        out.append((t,) + tuple(float(p[i]) for i in cols))
+                        rows.append((t, float(p[1]), float(p[2]), float(p[3]), float(p[4]), float(p[7])))
     except Exception:
         return []
+    return rows
+
+
+def load_archive(syms, start, end):
+    """월 파일(끝난 달) + 일 파일(이번 달). 월 파일이 없으면 그 달도 일 파일로"""
+    months, days = [], []
+    d = date(start.year, start.month, 1)
+    while d <= end:
+        nxt = date(d.year + (d.month == 12), d.month % 12 + 1, 1)
+        if nxt - timedelta(days=1) <= end and nxt <= date(end.year, end.month, 1):
+            months.append(d)
+        else:
+            x = d
+            while x <= end and x < nxt:
+                days.append(x)
+                x += timedelta(days=1)
+        d = nxt
+    tasks = [(s, "m", m, f"{ARCH}/monthly/klines/{s}/15m/{s}-15m-{m:%Y-%m}.zip") for s in syms for m in months]
+    tasks += [(s, "d", x, f"{ARCH}/daily/klines/{s}/15m/{s}-15m-{x:%Y-%m-%d}.zip") for s in syms for x in days]
+    raw = {s: {} for s in syms}
+
+    def job(t):
+        return t, fetch(t[3])
+    miss = []
+    with ThreadPoolExecutor(24) as ex:
+        for t, c in ex.map(job, tasks):
+            if c is None:
+                if t[1] == "m":
+                    miss.append(t)
+                continue
+            for r in parse_zip(c):
+                raw[t[0]][r[0]] = r
+    # 월 파일이 없던 달: 그 종목이 자료실에 있기는 하면(다른 자료가 받아졌으면) 일 파일로 보충
+    extra = []
+    for s, _, m, _ in miss:
+        if not raw[s]:
+            continue
+        nxt = date(m.year + (m.month == 12), m.month % 12 + 1, 1)
+        x = m
+        while x < nxt:
+            extra.append((s, "d", x, f"{ARCH}/daily/klines/{s}/15m/{s}-15m-{x:%Y-%m-%d}.zip"))
+            x += timedelta(days=1)
+    if extra:
+        with ThreadPoolExecutor(24) as ex:
+            for t, c in ex.map(job, extra):
+                if c:
+                    for r in parse_zip(c):
+                        raw[t[0]][r[0]] = r
+    return {s: sorted(v.values()) for s, v in raw.items() if v}
+
+
+def load_spot(syms, total):
+    out = {}
+    for s in syms:
+        sp = s[4:] if s.startswith("1000") else s
+        rows, end = [], None
+        while len(rows) < total:
+            q = f"{SPOT}?symbol={sp}&interval=15m&limit=1000" + (f"&endTime={end}" if end else "")
+            c = fetch(q, 2)
+            if not c:
+                break
+            d = json.loads(c)
+            if not d:
+                break
+            rows = [(k[0], float(k[1]), float(k[2]), float(k[3]), float(k[4]), float(k[7])) for k in d] + rows
+            end = d[0][0] - 1
+            if len(d) < 1000:
+                break
+            time.sleep(0.15)
+        if rows:
+            out[s] = rows[-total:]
     return out
 
 
-def month_list(n):
-    today = datetime.now(timezone.utc).date()
-    y, m = today.year, today.month
-    out = []
+def synth(syms, n):
+    """자체 점검용 가짜 시세 (네트워크 없이 코드만 확인)"""
+    rng = random.Random(1)
+    t0 = 1790000000000 // TF_MS * TF_MS
+    base = [0.0]
     for _ in range(n):
-        m -= 1
-        if m == 0:
-            y, m = y - 1, 12
-        out.append(f"{y}-{m:02d}")
-    return list(reversed(out))
+        base.append(base[-1] + rng.gauss(0, 0.002))
+    out = {}
+    for s in syms:
+        px, rows = 100.0 * (1 + rng.random()), []
+        beta = 1.0 if s == "BTCUSDT" else 0.6 + rng.random()
+        for i in range(n):
+            r = beta * (base[i + 1] - base[i]) + (0 if s == "BTCUSDT" else rng.gauss(0, 0.004))
+            o = px
+            px = px * math.exp(r)
+            hi, lo = max(o, px) * (1 + abs(rng.gauss(0, 0.0015))), min(o, px) * (1 - abs(rng.gauss(0, 0.0015)))
+            rows.append((t0 + i * TF_MS, o, hi, lo, px, 1000 * px * (1 + rng.random())))
+        out[s] = rows
+    return out
 
 
-def load(syms, months):
-    kl = {s: {} for s in syms}
-    fr = {s: {} for s in syms}
-    tasks = [(s, "k", f"{ARCH}/monthly/klines/{s}/4h/{s}-4h-{m}.zip") for s in syms for m in months]
-    tasks += [(s, "f", f"{ARCH}/monthly/fundingRate/{s}/{s}-fundingRate-{m}.zip") for s in syms for m in months]
-
-    def job(t):
-        return t, fetch(t[2], 2)
-    with ThreadPoolExecutor(32) as ex:
-        for (s, kind, _), c in ex.map(job, tasks):
-            if not c:
+def build(raw):
+    global T
+    T = [r[0] for r in raw["BTCUSDT"]]
+    idx = {t: i for i, t in enumerate(T)}
+    n = len(T)
+    for s, rows in raw.items():
+        a = {"o": [0.0] * n, "h": [0.0] * n, "l": [0.0] * n, "c": [0.0] * n, "q": [0.0] * n, "ok": bytearray(n)}
+        for t, o, h, l, c, q in rows:
+            i = idx.get(t)
+            if i is None or o <= 0 or l <= 0:
                 continue
-            if kind == "k":
-                for t, o, hi, lo, cl, q in rows_of(c, (1, 2, 3, 4, 7)):
-                    kl[s][t // BAR] = (o, cl, q, hi, lo)
-            else:
-                for t, rate in rows_of(c, (2,)):
-                    b = t // BAR
-                    fr[s][b] = fr[s].get(b, 0.0) + rate
-    kl = {s: v for s, v in kl.items() if len(v) >= 40 * DB}
-    return kl, fr
+            a["o"][i], a["h"][i], a["l"][i], a["c"][i], a["q"][i] = o, h, l, c, q
+            a["ok"][i] = 1
+        # 앞에서부터 이어진 '빈 곳 없는' 길이를 빨리 알 수 있게 누적 합
+        cum, acc = [0] * (n + 1), 0
+        for i in range(n):
+            acc += a["ok"][i]
+            cum[i + 1] = acc
+        a["cum"] = cum
+        D[s] = a
 
 
-def to_mat(kl, fr):
-    syms = sorted(kl)
-    b0 = min(min(v) for v in kl.values())
-    b1 = max(max(v) for v in kl.values())
-    nb = b1 - b0 + 1
-    O = np.full((len(syms), nb), np.nan)
-    C = np.full((len(syms), nb), np.nan)
-    Q = np.zeros((len(syms), nb))
-    Fu = np.zeros((len(syms), nb))
-    Hi = np.full((len(syms), nb), np.nan)
-    Lo = np.full((len(syms), nb), np.nan)
-    for i, s in enumerate(syms):
-        for b, (o, c, q, hi, lo) in kl[s].items():
-            O[i, b - b0], C[i, b - b0], Q[i, b - b0] = o, c, q
-            Hi[i, b - b0], Lo[i, b - b0] = hi, lo
-        for b, r in fr.get(s, {}).items():
-            if b0 <= b <= b1:
-                Fu[i, b - b0] = r
-    return syms, b0, O, C, Q, Fu, Hi, Lo
+def full(s, a, b):
+    return D[s]["cum"][b] - D[s]["cum"][a] == b - a
 
 
-def synth(n_sym=60, n_day=420):
-    import random
-    rng = random.Random(5)
-    kl, fr = {}, {}
-    b0 = 20000 * DB
-    for i in range(n_sym):
-        s = f"S{i:02d}USDT"
-        p, mom = 10.0, 0.0
-        kl[s], fr[s] = {}, {}
-        for b in range(n_day * DB):
-            mom = 0.98 * mom + rng.gauss(0, 0.0008)
-            o = p
-            p *= math.exp(mom + rng.gauss(0, 0.016))
-            w = abs(rng.gauss(0, 0.01))
-            kl[s][b0 + b] = (o, p, 1e5 * (1 + i % 7), max(o, p) * (1 + w), min(o, p) * (1 - w))
-            if b % 2 == 0:
-                fr[s][b0 + b] = 0.0001
-    return kl, fr
+def candles(s, a, b, inv=False):
+    d = D[s]
+    if inv:
+        return [{"opening_price": 1 / d["o"][i], "high_price": 1 / d["l"][i], "low_price": 1 / d["h"][i],
+                 "trade_price": 1 / d["c"][i], "candle_acc_trade_volume": d["q"][i], "t": T[i]} for i in range(a, b)]
+    return [{"opening_price": d["o"][i], "high_price": d["h"][i], "low_price": d["l"][i],
+             "trade_price": d["c"][i], "candle_acc_trade_volume": d["q"][i], "t": T[i]} for i in range(a, b)]
 
 
-class Lab:
-    def __init__(self, O, C, Q, Fu, b0, Hi=None, Lo=None):
-        self.O, self.C, self.Fu, self.b0 = O, C, Fu, b0
-        self.ns, self.nb = O.shape
-        valid = ~np.isnan(C)
-        self.cq = np.concatenate([np.zeros((self.ns, 1)), np.cumsum(Q, axis=1)], axis=1)
-        self.cv = np.concatenate([np.zeros((self.ns, 1)), np.cumsum(valid, axis=1)], axis=1)
-        self.cf = np.concatenate([np.zeros((self.ns, 1)), np.cumsum(Fu, axis=1)], axis=1)
-        # 마지막 유효 종가(앞으로 채움): 상장폐지 뒤 정리 가격
-        ff = C.copy()
-        for j in range(1, self.nb):
-            m = np.isnan(ff[:, j])
-            ff[m, j] = ff[m, j - 1]
-        self.ff = ff
-        # 봉 안 최악가(없으면 종가): 롱=저가, 숏=고가
-        self.lo = np.where(np.isnan(Lo), ff, Lo) if Lo is not None else ff
-        self.hi = np.where(np.isnan(Hi), ff, Hi) if Hi is not None else ff
-        lr = np.diff(np.log(ff), axis=1)
-        lr = np.nan_to_num(lr)
-        self.cl2 = np.concatenate([np.zeros((self.ns, 2)), np.cumsum(lr ** 2, axis=1)], axis=1)
-        self.lr = np.concatenate([np.zeros((self.ns, 1)), lr], axis=1)   # lr[:, j] = log(ff[j]/ff[j-1])
-
-    def run(self, N, K, F, H, start, skip=1, use_fund=True, excl=None, leg="both", cost=COST, seed=None, split=False,
-            wmode="eq", stop=None, btc=None, resume="week", sslip=0.0, judge="close", exitx="close"):
-        O, ff = self.O, self.ff
-        S, Hb, Fb, kb = 7 * DB, H * DB, F * DB, skip * DB
-        W = 14 * DB
-        out, prev = [], set()
-        rng = np.random.default_rng(seed) if seed is not None else None
-        T = start
-        need = max(S + Fb + kb + 2, W + 3)
-        while T < need:
-            T += Hb
-        while T + Hb < self.nb:
-            v7 = self.cv[:, T] - self.cv[:, T - S]
-            ok = (v7 == S) & ~np.isnan(O[:, T])
-            a = ff[:, T - 1 - kb]
-            b = ff[:, T - 1 - kb - Fb]
-            ok &= ~np.isnan(a) & ~np.isnan(b) & (self.cv[:, T - 1 - kb - Fb + 1] - self.cv[:, T - 1 - kb - Fb] == 1)
-            idx = np.where(ok)[0]
-            if len(idx) < max(2 * K + 6, 20):
-                T += Hb
+# ---------------- 전략 선정 (봇 pick_for 와 같은 기준, 진화 재료만 없음) ----------------
+def sel_task(args):
+    space, w, s0, sym = args
+    sp = SPACES[space]
+    cb.TP_CHOICES, cb.SL_CHOICES, cb.HOLD_CHOICES = sp["tp"], sp["sl"], sp["hold"]
+    rng = random.Random(zlib.crc32(f"{w}:{sym}".encode()))
+    best = None
+    for side in ("long", "short"):
+        ser = bb.series_of(candles(sym, s0 - TRAIN, s0, inv=(side == "short")))
+        split = int(ser.n * (1 - cb.BT_HOLDOUT))
+        for _ in range(cb.BT_TRIALS):
+            spec = cb.random_spec(rng)
+            tr = cb.stats(cb.backtest(ser, spec, end=split))
+            if tr["n"] < cb.EXPLORE_MIN_TRADES or tr["edge"] < cb.EXPLORE_MIN_EDGE:
                 continue
-            qv = self.cq[idx, T] - self.cq[idx, T - S]
-            uni = idx[np.argsort(-qv)[:N]]
-            ret = ff[uni, T - 1 - kb] / ff[uni, T - 1 - kb - Fb] - 1
-            order = uni[np.argsort(ret)] if rng is None else rng.permutation(uni)
-            shorts, longs = order[:K], order[-K:]
-            # 무게
-            def volw(g):
-                v = np.sqrt(np.maximum((self.cl2[g, T] - self.cl2[g, T - S]) / S, 1e-8))
-                w = 1 / v
-                return w / w.sum()
-            if wmode in ("vol", "volbeta"):
-                wl, ws = volw(longs), volw(shorts)
+            ho = cb.stats(cb.backtest(ser, spec, start=split))
+            if ho["n"] and ho["edge"] < cb.EXPLORE_HOLDOUT_FLOOR:
+                continue
+            score = tr["edge"] if not ho["n"] else (tr["edge"] * tr["n"] + ho["edge"] * ho["n"]) / (tr["n"] + ho["n"])
+            if best is None or score > best[0]:
+                best = (score, side, spec)
+    if not best:
+        return space, w, sym, None
+    score, side, spec = best
+    # 다음 구간 신호 (지표 예열 WARM봉 포함) → 전체 시간축 번호로
+    e = min(s0 + STEP, len(T))
+    ser = bb.series_of(candles(sym, s0 - WARM, e, inv=(side == "short")))
+    sig = ser.signal(spec)
+    hits = [s0 - WARM + k for k, v in enumerate(sig) if v and s0 - WARM + k >= s0 - 1]
+    # 종목 민감도(베타): 직전 7일 15분 수익률을 BTC 수익률에 맞춤
+    c, bc = D[sym]["c"], D["BTCUSDT"]["c"]
+    xs = [bc[i] / bc[i - 1] - 1 for i in range(s0 - BETA_BARS + 1, s0)]
+    ys = [c[i] / c[i - 1] - 1 for i in range(s0 - BETA_BARS + 1, s0)]
+    mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
+    var = sum((x - mx) ** 2 for x in xs)
+    beta = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / var if var > 0 else 1.0
+    return space, w, sym, {"side": side, "spec": spec, "sig": hits, "score": round(score, 3), "beta": min(2.5, max(0.3, beta))}
+
+
+# ---------------- 포트폴리오 진행 ----------------
+BASE_P = {"max_open": 10, "side_cap": None, "net_cap": None, "regime": False, "flow": None, "be": None, "trail": None,
+          "tstop": None, "sl_cap": None, "hold_cap": None, "hedge": None, "hedge_band": 25.0, "hedge_free": 0.0,
+          "tpt": None, "tpt_half": False, "tpt_slip": 0.0}
+
+
+def simulate(sel, W0, NW, P):
+    """sel[w] = [(sym, info), ...] 거래대금 순. 반환: 지표 dict"""
+    P = {**BASE_P, **P}
+    NT = len(T)
+    bc = D["BTCUSDT"]["c"]
+    pos, cool, trades = {}, {}, []
+    realized = hedge_pnl = hedge_fee = 0.0
+    H = 0.0
+    eq = []
+    skipped = {"cap": 0, "side": 0, "net": 0, "regime": 0, "flow": 0}
+    max_same = 0
+    sigsets = [{sym: set(info["sig"]) for sym, info in sel[w]} for w in range(NW)]
+    for i in range(W0, NT):
+        w = min((i - W0) // STEP, NW - 1)
+        b24 = (bc[i - 1] / bc[i - 1 - REG_BARS] - 1) * 100
+        b2 = (bc[i - 1] / bc[i - 1 - FLOW_BARS] - 1) * 100
+        reg = "상승" if b24 >= REG_UP else ("하락" if b24 <= REG_DOWN else "횡보")
+        # 1) 진입 (직전 봉 신호 → 이번 봉 시가)
+        for sym, info in sel[w]:
+            if (i - 1) not in sigsets[w][sym] or sym in pos or cool.get(sym, 0) > i or not D[sym]["ok"][i]:
+                continue
+            side = info["side"]
+            nl = sum(1 for p in pos.values() if p["side"] == "long")
+            ns = len(pos) - nl
+            if len(pos) >= P["max_open"]:
+                skipped["cap"] += 1
+                continue
+            if P["side_cap"] and (nl if side == "long" else ns) >= P["side_cap"]:
+                skipped["side"] += 1
+                continue
+            if P["net_cap"] is not None and abs((nl + (side == "long")) - (ns + (side == "short"))) > P["net_cap"]:
+                skipped["net"] += 1
+                continue
+            if P["regime"] and ((reg == "상승" and side == "short") or (reg == "하락" and side == "long")):
+                skipped["regime"] += 1
+                continue
+            if P["flow"] is not None and b2 * (1 if side == "short" else -1) >= P["flow"]:
+                skipped["flow"] += 1
+                continue
+            spec = info["spec"]
+            o = D[sym]["o"][i]
+            ao = o if side == "long" else 1 / o
+            entry = ao * (1 + SLIP) * (1 + FEE)
+            slp = spec["sl"] if P["sl_cap"] is None else max(spec["sl"], P["sl_cap"])
+            hold = spec["hold"] if P["hold_cap"] is None else min(spec["hold"], P["hold_cap"])
+            pos[sym] = {"side": side, "entry": entry, "tp": cb.target_price(entry, spec["tp"]), "stop": entry * (1 + slp / 100),
+                        "j": i, "hold": hold, "maxfav": 0.0, "reg": reg, "beta": info["beta"], "moved": False}
+        nl = sum(1 for p in pos.values() if p["side"] == "long")
+        max_same = max(max_same, nl, len(pos) - nl)
+        # 2) 청산
+        unreal = 0.0
+        for sym in list(pos):
+            p, d = pos[sym], D[sym]
+            if not d["ok"][i]:
+                continue
+            if p["side"] == "long":
+                o, h, l, c = d["o"][i], d["h"][i], d["l"][i], d["c"][i]
             else:
-                wl, ws = np.full(K, 1 / K), np.full(K, 1 / K)
-            gl = gs = 0.5
-            if wmode in ("beta", "volbeta") and btc is not None:
-                rb = self.lr[btc, T - 1 - W:T - 1]
-                vb = rb.var()
-                def beta(g):
-                    r = self.lr[g, T - 1 - W:T - 1]
-                    return ((r - r.mean(1, keepdims=True)) * (rb - rb.mean())).mean(1) / vb if vb > 0 else np.ones(len(g))
-                bl, bs = float((wl * beta(longs)).sum()), float((ws * beta(shorts)).sum())
-                if bl > 0 and bs > 0:
-                    gl = min(0.7, max(0.3, bs / (bl + bs)))
-                    gs = 1 - gl
-            pos = [(i, 1, gl * w) for i, w in zip(longs, wl)] + [(i, -1, gs * w) for i, w in zip(shorts, ws)]
-            if leg == "long":
-                pos = [p for p in pos if p[1] > 0]
-            elif leg == "short":
-                pos = [p for p in pos if p[1] < 0]
-            tw = sum(p[2] for p in pos)
-            pos = [(i, s, w / tw) for i, s, w in pos]
-            # 주 중 손실 멈춤 (4시간봉 종가 기준) · resume: "week"=그 주는 쉼, "day"=다음 날 0시(UTC) 같은 종목 다시 진입
-            # sslip: 멈춤 정리 때 추가 밀림(편도, 금액 대비)
-            pg = pf = pc = 0.0
-            seg0, first, stopped_any = T, True, False
-            end = T + Hb
-            while seg0 < end:
-                stop_at = None
-                if stop is not None:
-                    for j in range(seg0, end - 1):
-                        v = 0.0
-                        for i, sg, w in pos:
-                            c0 = (0.0 if ((i, sg) in prev and first) else cost)
-                            f = -sg * (self.cf[i, j + 1] - self.cf[i, seg0]) if use_fund else 0.0
-                            px = ff[i, j] if judge == "close" else (self.lo[i, j] if sg > 0 else self.hi[i, j])
-                            v += w * (sg * (px / O[i, seg0] - 1) - c0 + f)
-                        if v <= -stop:
-                            stop_at = j
-                            break
-                for i, sg, w in pos:
-                    if stop_at is not None:
-                        ex = ff[i, stop_at] if exitx == "close" else (self.lo[i, stop_at] if sg > 0 else self.hi[i, stop_at])
-                        fe = stop_at + 1
-                    else:
-                        ex = O[i, end]
-                        if np.isnan(ex):
-                            ex = ff[i, end - 1]
-                        fe = end
-                    g = sg * (ex / O[i, seg0] - 1)
-                    c = (0.0 if ((i, sg) in prev and first) else cost) + (cost / 2 + sslip if stop_at is not None else 0.0)
-                    f = -sg * (self.cf[i, fe] - self.cf[i, seg0]) if use_fund else 0.0
-                    pg += w * g; pf += w * f; pc += w * c
-                first = False
-                if stop_at is None:
-                    break
-                stopped_any = True
-                if resume != "day":
-                    break
-                nxt = T + ((stop_at + 1 - T) // DB + 1) * DB
-                if nxt >= end - DB or any(np.isnan(O[i, nxt]) for i, _, _ in pos):
-                    break
-                seg0 = nxt
-            held = {(i, sg) for i, sg, _ in pos}
-            prev = set() if stopped_any else held
-            stop_at = 1 if stopped_any else None
-            tot = pg + pf - pc
-            out.append((T, tot, pg, pf, pc, stop_at is not None) if split else (T, tot))
-            T += Hb
-        return out
+                o, h, l, c = 1 / d["o"][i], 1 / d["l"][i], 1 / d["h"][i], 1 / d["c"][i]
+            ex = why = None
+            if p.get("ton"):                                     # 익절 지점에 닿은 뒤 추적 중
+                if l <= p["stop"]:
+                    ex, why = (p["stop"] if o >= p["stop"] else o), "추적익절"
+                elif i - p["j"] >= p["hold"]:
+                    ex, why = c, "추적·시간"
+                else:
+                    p["peak"] = max(p["peak"], h)
+                    p["stop"] = max(p["stop"], p["peak"] * (1 - P["tpt"] / 100))
+            elif l <= p["stop"]:
+                ex, why = (p["stop"] if o >= p["stop"] else o), ("본전·추적" if p["moved"] else "손절")
+            elif h >= p["tp"] and P["tpt"]:
+                p["ton"], p["peak"] = True, p["tp"]
+                p["tpPct"] = (p["tp"] * (1 - SLIP) * (1 - FEE) / p["entry"] - 1) * 100
+                p["stop"] = max(p["stop"], p["tp"] * (1 - P["tpt"] / 100))
+                if c <= p["stop"]:
+                    ex, why = c, "추적익절"
+            elif h >= p["tp"]:
+                ex, why = p["tp"], "익절"
+            elif i - p["j"] >= p["hold"]:
+                ex, why = c, "시간"
+            elif P["tstop"] and i - p["j"] >= P["tstop"][0] and (c * (1 - SLIP) * (1 - FEE) / p["entry"] - 1) * 100 < P["tstop"][1]:
+                ex, why = c, "시간손절"
+            if ex is not None:
+                if p.get("ton") and P["tpt_slip"]:
+                    ex *= 1 - P["tpt_slip"] / 100
+                pct = (ex * (1 - SLIP) * (1 - FEE) / p["entry"] - 1) * 100
+                if p.get("ton") and P["tpt_half"]:
+                    pct = (pct + p["tpPct"]) / 2
+                realized += pct / 100 * NOTIONAL
+                trades.append((i, sym, p["side"], pct, why, i - p["j"], p["reg"], w, p.get("tpPct") if p.get("ton") else None))
+                if pct < 0:
+                    cool[sym] = i + 1 + cb.LOSS_COOLDOWN_MIN
+                del pos[sym]
+                continue
+            if p.get("ton"):
+                unreal += (c * (1 - SLIP) * (1 - FEE) / p["entry"] - 1) * NOTIONAL
+                continue
+            p["maxfav"] = max(p["maxfav"], (h / p["entry"] - 1) * 100)
+            if P["be"] and p["maxfav"] >= P["be"][0]:
+                ns_ = p["entry"] * (1 + P["be"][1] / 100) / ((1 - SLIP) * (1 - FEE))
+                if ns_ > p["stop"]:
+                    p["stop"], p["moved"] = ns_, True
+            if P["trail"] and p["maxfav"] >= P["trail"][0]:
+                ns_ = p["entry"] * (1 + p["maxfav"] / 100) * (1 - P["trail"][1] / 100)
+                if ns_ > p["stop"]:
+                    p["stop"], p["moved"] = ns_, True
+            unreal += (c * (1 - SLIP) * (1 - FEE) / p["entry"] - 1) * NOTIONAL
+        # 3) 헤지 (BTC 선물로 순노출 상쇄): 이번 봉 동안 들고 있던 헤지의 손익 → 봉 끝에서 목표로 조정
+        if P["hedge"]:
+            if H:
+                hedge_pnl += H * (bc[i] / bc[i - 1] - 1)
+            net = sum((1 if p["side"] == "long" else -1) * NOTIONAL * (p["beta"] if P["hedge"][0] == "beta" else 1.0)
+                      for p in pos.values())
+            if P["hedge_free"]:                                  # 여유분까지는 그대로 두고, 넘는 만큼만 상쇄
+                net = math.copysign(max(0.0, abs(net) - P["hedge_free"]), net)
+            target = -net * P["hedge"][1]
+            if abs(target - H) >= P["hedge_band"]:
+                hedge_fee += abs(target - H) * (FEE + SLIP)
+                H = target
+        eq.append(realized + hedge_pnl - hedge_fee + unreal)
+    return summarize(trades, eq, hedge_pnl, hedge_fee, skipped, max_same, NW)
 
 
-def stats(series, H):
-    per = [x[1] for x in series]
-    if len(per) < 15:
-        return None
-    m = sum(per) / len(per)
-    sd = (sum((x - m) ** 2 for x in per) / len(per)) ** 0.5
-    acc = peak = dd = 0.0
-    for x in per:
-        acc += x
-        peak = max(peak, acc)
-        dd = min(dd, acc - peak)
-    return {"n": len(per), "mean": m * 100, "sd": sd * 100, "t": m / sd * len(per) ** 0.5 if sd else 0,
-            "sharpe": m / sd * (365 / H) ** 0.5 if sd else 0, "dd": dd * 100, "win": sum(1 for x in per if x > 0) / len(per) * 100}
+def summarize(trades, eq, hedge_pnl, hedge_fee, skipped, max_same, NW):
+    n = len(trades)
+    pcts = [t[3] for t in trades]
+    wins = sum(1 for x in pcts if x > 0)
+    peak, dd = 0.0, 0.0
+    for v in eq:
+        peak = max(peak, v)
+        dd = min(dd, v - peak)
+    days = [eq[min(len(eq) - 1, k + 95)] - (eq[k - 1] if k else 0.0) for k in range(0, len(eq), 96)]
+    md = sum(days) / len(days) if days else 0
+    sd = (sum((x - md) ** 2 for x in days) / len(days)) ** 0.5 if days else 0
+    wins_w = [eq[min(len(eq) - 1, k + STEP - 1)] - (eq[k - 1] if k else 0.0) for k in range(0, len(eq), STEP)]
 
+    def cell(f):
+        xs = [t[3] for t in trades if f(t)]
+        return [len(xs), round(sum(xs) / len(xs), 3) if xs else 0.0]
+    why = {}
+    for t in trades:
+        a = why.setdefault(t[4], [0, 0.0, 0])
+        a[0] += 1; a[1] += t[3]; a[2] += t[5]
+    hold_w = [t[5] for t in trades if t[3] > 0]
+    hold_l = [t[5] for t in trades if t[3] <= 0]
+    med = lambda xs: (sorted(xs)[len(xs) // 2] * 15 / 60) if xs else 0
+    return {"n": n, "win": round(wins / n * 100, 1) if n else 0, "avg": round(sum(pcts) / n, 3) if n else 0,
+            "total": round(eq[-1], 1) if eq else 0, "tradePnl": round(sum(pcts) / 100 * NOTIONAL, 1),
+            "hedge": round(hedge_pnl - hedge_fee, 1), "hedgeFee": round(hedge_fee, 1),
+            "dd": round(dd, 1), "worstDay": round(min(days), 1) if days else 0, "bestDay": round(max(days), 1) if days else 0,
+            "sharpe": round(md / sd * math.sqrt(365), 2) if sd > 0 else 0, "posDays": f"{sum(1 for x in days if x > 0)}/{len(days)}",
+            "posWin": f"{sum(1 for x in wins_w if x > 0)}/{len(wins_w)}", "winPnl": [round(x, 1) for x in wins_w],
+            "long": cell(lambda t: t[2] == "long"), "short": cell(lambda t: t[2] == "short"),
+            "reg": {f"{r}·{s}": cell(lambda t, r=r, s=s: t[6] == r and t[2] == s)
+                    for r in ("상승", "횡보", "하락") for s in ("long", "short")},
+            "why": {k: [v[0], round(v[1] / v[0], 2), round(v[2] / v[0] * 15 / 60, 1)] for k, v in why.items()},
+            "holdMedWinH": round(med(hold_w), 1), "holdMedLossH": round(med(hold_l), 1),
+            "skipped": skipped, "maxSame": max_same,
+            "tpt": [len([t for t in trades if t[8] is not None]),
+                    round(sum(t[3] for t in trades if t[8] is not None) / max(1, len([t for t in trades if t[8] is not None])), 3),
+                    round(sum(t[8] for t in trades if t[8] is not None) / max(1, len([t for t in trades if t[8] is not None])), 3)],
+            "half": [round(sum(wins_w[:len(wins_w) // 2]), 1), round(sum(wins_w[len(wins_w) // 2:]), 1)]}
+
+
+def line(name, r):
+    return (f"{name:<34} 거래 {r['n']:>4} · 승률 {r['win']:>4.1f}% · 거래당 {r['avg']:+.3f}% · 합계 {r['total']:+7.1f} "
+            f"(거래 {r['tradePnl']:+.1f} 헤지 {r['hedge']:+.1f}·비용 {r['hedgeFee']:.1f}) · 최대낙폭 {r['dd']:+6.1f} · 최악하루 {r['worstDay']:+5.1f} · "
+            f"샤프 {r['sharpe']:+.2f} · 플러스 구간 {r['posWin']} 날 {r['posDays']} · 롱 {r['long'][0]}회 {r['long'][1]:+.2f}% "
+            f"숏 {r['short'][0]}회 {r['short'][1]:+.2f}% · 같은방향 최대 {r['maxSame']} · 앞/뒤 절반 {r['half'][0]:+.1f}/{r['half'][1]:+.1f}"
+            + (f" · 익절 지점 닿은 거래 {r['tpt'][0]}회 실제 {r['tpt'][1]:+.2f}% (바로 익절했다면 {r['tpt'][2]:+.2f}%)" if r['tpt'][0] else ""))
+
+
+VARIANTS = [
+    ("지금 방식(익절에서 바로 정리)", {}),
+    ("익절 뒤 추적 0.5% 간격", {"tpt": 0.5}),
+    ("익절 뒤 추적 1.0% 간격", {"tpt": 1.0}),
+    ("익절 뒤 추적 1.5% 간격", {"tpt": 1.5}),
+    ("익절 뒤 추적 2.0% 간격", {"tpt": 2.0}),
+    ("익절 뒤 추적 3.0% 간격", {"tpt": 3.0}),
+    ("절반 익절 + 절반 추적 1.0%", {"tpt": 1.0, "tpt_half": True}),
+    ("절반 익절 + 절반 추적 2.0%", {"tpt": 2.0, "tpt_half": True}),
+    ("추적 1.0% + 정리 밀림 0.1%", {"tpt": 1.0, "tpt_slip": 0.1}),
+    ("추적 1.0% + 정리 밀림 0.3%", {"tpt": 1.0, "tpt_slip": 0.3}),
+    ("추적 2.0% + 정리 밀림 0.3%", {"tpt": 2.0, "tpt_slip": 0.3}),
+    ("같은 방향 최대 3", {"side_cap": 3}),
+    ("같은 방향 3 + 추적 1.0%", {"side_cap": 3, "tpt": 1.0}),
+    ("같은 방향 3 + 추적 2.0%", {"side_cap": 3, "tpt": 2.0}),
+]
+VARIANTS_ALT = VARIANTS
 
 
 def main():
     t0 = time.time()
+    end = datetime.now(timezone.utc).date() - timedelta(days=1)
+    start = end - timedelta(days=DAYS_BACK)
     if SELFTEST:
-        kl, fr = synth()
-        src = "자체 점검용 가짜 시세"
+        raw = synth(CANDS[:12], 2600)
+        SRC["name"] = "자체 점검용 가짜 시세"
+        cb.BT_TRIALS = 30
     else:
-        syms = list_symbols()
-        src = f"선물 자료실 전 종목 {len(syms)}개(상장폐지 포함)"
-        kl, fr = load(syms, month_list(MONTHS_BACK))
-    syms, b0, O, C, Q, Fu, Hi, Lo = to_mat(kl, fr)
-    lab = Lab(O, C, Q, Fu, b0, Hi, Lo)
-    btc = syms.index("BTCUSDT") if "BTCUSDT" in syms else 0
-    ds = lambda b: datetime.fromtimestamp((b0 + b) * 4 * 3600, timezone.utc).strftime("%Y-%m-%d %H시")
-    print(f"시세 출처: {src} · 4시간봉 받은 종목 {len(syms)}개 · {ds(0)} ~ {ds(lab.nb - 1)} · 받는 데 {time.time() - t0:.0f}초")
-    print(f"판정: 종가=4시간봉 종가, 최악가=종목별 봉 안 불리한 값의 합(실제보다 일찍 멈추는 쪽) · 비용 기준: 바뀌는 종목 왕복 {COST * 100:.2f}% + 실제 펀딩비 · 손실 멈춤 때 정리 비용 편도 추가 · 시각 UTC · 7일 보유 · 상위100·14일(직전 1일 제외)")
-    wd0 = datetime.fromtimestamp(b0 * 4 * 3600, timezone.utc)
-    base = (((7 - wd0.weekday()) % 7) * DB - wd0.hour // 4) % (7 * DB)
-    BASE = dict(N=100, F=14, H=7) if not SELFTEST else dict(N=40, F=14, H=7)
-    yr = lambda T: datetime.fromtimestamp((b0 + T) * 4 * 3600, timezone.utc)
-    cache = {}
-
-    def daily(d, **kw):
-        p = dict(BASE); p.update(kw); p["split"] = True; p["btc"] = btc
-        key = (d, tuple(sorted((k, v) for k, v in p.items())))
-        if key not in cache:
-            st = (base + d * DB) % (7 * DB)
-            cache[key] = (st, lab.run(start=st, **p))
-        return cache[key]
-
-    def tranche(days, **kw):
-        wk = {}
-        for d in days:
-            st, ser = daily(d, **kw)
-            for T, r, g, f, c, s in ser:
-                k = (T - st) // (7 * DB)
-                wk.setdefault(k, []).append((r, g, f, c, s))
-        need = max(1, (len(days) * 4 + 6) // 7)
-        out = []
-        for k, v in sorted(wk.items()):
-            if len(v) >= need:
-                n = len(v)
-                out.append((base + k * 7 * DB, sum(x[0] for x in v) / n, sum(x[1] for x in v) / n, sum(x[2] for x in v) / n,
-                            sum(x[3] for x in v) / n, sum(1 for x in v if x[4]) / n))
-        return out
-
-    SHAPES = {3: [[d, (d + 2) % 7, (d + 4) % 7] for d in range(7)], 7: [list(range(7))]}
-    VARS = [("멈춤 없음(기준)", dict(wmode="eq"))]
-    for th in (0.07, 0.08, 0.09):
-        VARS.append((f"멈춤 -{th * 100:.0f}% 종가 판정·종가 정리(실험 16)", dict(wmode="eq", stop=th)))
-        VARS.append((f"멈춤 -{th * 100:.0f}% 최악가 판정·종가 정리", dict(wmode="eq", stop=th, judge="extreme")))
-        VARS.append((f"멈춤 -{th * 100:.0f}% 최악가 판정·최악가 정리", dict(wmode="eq", stop=th, judge="extreme", exitx="extreme")))
-    VARS.append(("멈춤 -8% 최악가 판정·최악가 정리 + 밀림 0.5%", dict(wmode="eq", stop=0.08, judge="extreme", exitx="extreme", sslip=0.005)))
-    VARS.append(("멈춤 -10% 최악가 판정·최악가 정리", dict(wmode="eq", stop=0.10, judge="extreme", exitx="extreme")))
-    summary = []
-
-    def agg(s):
-        st = stats(s, 7)
-        if not st:
-            return None
-        h = len(s) // 2
-        st["a"] = stats(s[:h], 7)["mean"]; st["b"] = stats(s[h:], 7)["mean"]
-        st["worst"] = min(x[1] for x in s) * 100
-        st["g"] = sum(x[2] for x in s) / len(s) * 100; st["f"] = sum(x[3] for x in s) / len(s) * 100
-        st["stopped"] = sum(x[5] for x in s) / len(s) * 100
-        acc = 0.0; pk = 0.0; worst4 = 0.0
-        cum = [0.0]
-        for x in s:
-            acc += x[1]; cum.append(acc)
-        for i in range(4, len(cum)):
-            worst4 = min(worst4, cum[i] - cum[i - 4])
-        st["w4"] = worst4 * 100
-        st["yr"] = {}
-        for Y in (2025, 2026):
-            v = [x[1] for x in s if yr(x[0]).year == Y]
-            if len(v) >= 4:
-                st["yr"][Y] = sum(v) / len(v) * 100
-        return st
-
-    for nt, K in ((3, 7), (7, 10)) if not SELFTEST else ((3, 3), (7, 5)):
-        print(f"\n===== 묶음{nt}·위아래{K} (동시 {nt * 2 * K}종목)" + (" — 시작 요일 7가지 평균(낙폭·최악은 가장 나쁜 칸)" if nt < 7 else ""))
-        for name, kw in VARS:
-            res = [agg(tranche(days, K=K, **kw)) for days in SHAPES[nt]]
-            res = [r for r in res if r]
-            if not res:
-                continue
-            av = lambda k: sum(r[k] for r in res) / len(res)
-            mn = lambda k: min(r[k] for r in res)
-            y25 = [r["yr"].get(2025) for r in res if 2025 in r["yr"]]; y26 = [r["yr"].get(2026) for r in res if 2026 in r["yr"]]
-            row = dict(nt=nt, K=K, name=name, mean=av("mean"), min=mn("mean"), t=av("t"), sd=av("sd"), sharpe=av("sharpe"), dd=mn("dd"),
-                       ddavg=av("dd"), worst=mn("worst"), w4=mn("w4"), a=av("a"), b=av("b"), g=av("g"), f=av("f"), stopped=av("stopped"),
-                       y25=sum(y25) / len(y25) if y25 else 0, y26=sum(y26) / len(y26) if y26 else 0)
-            summary.append(row)
-            print(f"  {name}: 주당 {row['mean']:+.2f}% (최저 칸 {row['min']:+.2f}) · t {row['t']:+.2f} · 샤프 {row['sharpe']:.2f} · 변동 ±{row['sd']:.1f}%"
-                  f" · 낙폭 평균 {row['ddavg']:+.0f} / 최악 {row['dd']:+.0f}%p (200 USDT 면 {row['dd'] * 2:+.0f}) · 최악의 주 {row['worst']:+.1f}% · 최악 4주 {row['w4']:+.1f}%"
-                  f" · 앞/뒤 {row['a']:+.2f}/{row['b']:+.2f} · 2025 {row['y25']:+.2f} · 2026 {row['y26']:+.2f} · 가격 {row['g']:+.2f} 펀딩 {row['f']:+.2f}"
-                  + (f" · 멈춘 주 {row['stopped']:.0f}%" if kw.get("stop") else ""), flush=True)
-
-    json.dump({"src": src, "rows": summary}, open("bt_summary.json", "w"), ensure_ascii=False, indent=1)
+        raw = load_archive(CANDS, start, end)
+        if "BTCUSDT" not in raw or len(raw["BTCUSDT"]) < TRAIN + STEP * 3:
+            SRC["name"] = "현물 API(선물 자료실 접속 실패)"
+            raw = load_spot(CANDS, (DAYS_BACK + 1) * 96)
+    build(raw)
+    NT = len(T)
+    W0 = TRAIN
+    NW = (NT - W0 + STEP - 1) // STEP
+    kst = lambda ms: datetime.fromtimestamp(ms / 1000, timezone(timedelta(hours=9))).strftime("%m-%d %H:%M")
+    print(f"시세 출처: {SRC['name']} · 종목 {len(D)}개 받음(후보 {len(CANDS)}) · 15분봉 {NT}개 ({kst(T[0])} ~ {kst(T[-1])} KST)")
+    print(f"학습 {TRAIN}봉 → 다음 {STEP}봉씩 {NW}구간 (검증 {(NT - W0) / 96:.0f}일) · 구간마다 직전 24시간 거래대금 상위 {TOPN}종목 · 1회 {NOTIONAL:g} USDT · 받는 데 {time.time() - t0:.0f}초")
+    bc = D["BTCUSDT"]["c"]
+    print(f"BTC 검증 기간 변화: {(bc[-1] / bc[W0] - 1) * 100:+.1f}%")
+    # 구간별 대상 종목
+    uni = []
+    for w in range(NW):
+        s0 = W0 + w * STEP
+        e = min(s0 + STEP, NT)
+        ok = [s for s in D if full(s, s0 - TRAIN, e)]
+        ok.sort(key=lambda s: -sum(D[s]["q"][s0 - 96:s0]))
+        uni.append(ok[:TOPN])
+    print("구간별 대상 종목 수:", " ".join(str(len(u)) for u in uni))
+    tasks = [(sp, w, W0 + w * STEP, s) for sp in SPACES for w in range(NW) for s in uni[w]]
+    sel = {sp: [dict() for _ in range(NW)] for sp in SPACES}
+    t1 = time.time()
+    with mp.get_context("fork").Pool(os.cpu_count() or 2) as pool:
+        for sp, w, sym, info in pool.imap_unordered(sel_task, tasks, chunksize=4):
+            if info:
+                sel[sp][w][sym] = info
+    print(f"전략 선정 {len(tasks)}건 · {time.time() - t1:.0f}초 (CPU {os.cpu_count()})")
+    out = {"src": SRC["name"], "bars": NT, "windows": NW, "from": kst(T[W0]), "to": kst(T[-1]), "spaces": {}}
+    for sp in SPACES:
+        ordered = [[(s, sel[sp][w][s]) for s in uni[w] if s in sel[sp][w]] for w in range(NW)]
+        specs = [info["spec"] for w in range(NW) for _, info in ordered[w]]
+        sides = [info["side"] for w in range(NW) for _, info in ordered[w]]
+        cnt = lambda key: " ".join(f"{k:g}:{v}" for k, v in sorted({x: sum(1 for s in specs if s[key] == x) for x in set(s[key] for s in specs)}.items()))
+        print(f"\n===== 전략 모양 '{sp}' — 익절 {SPACES[sp]['tp']} · 손절 {SPACES[sp]['sl']} · 최대 보유(15분봉 수) {SPACES[sp]['hold']}")
+        print(f"채택 {len(specs)}개(구간·종목) · 롱 {sides.count('long')} 숏 {sides.count('short')} · 익절폭 [{cnt('tp')}] · 손절폭 [{cnt('sl')}] · 보유 [{cnt('hold')}]")
+        res = {}
+        for name, p in (VARIANTS if sp == "base" else VARIANTS_ALT):
+            r = simulate(ordered, W0, NW, p)
+            res[name] = r
+            print(line(name, r), flush=True)
+        out["spaces"][sp] = res
+        b = res[(VARIANTS if sp == "base" else VARIANTS_ALT)[0][0]]
+        print("  청산 사유(횟수·평균%·평균 보유시간):", " · ".join(f"{k} {v[0]}회 {v[1]:+.2f}% {v[2]}h" for k, v in b["why"].items()),
+              f"· 이긴 거래 보유 중앙값 {b['holdMedWinH']}h / 진 거래 {b['holdMedLossH']}h")
+        print("  국면×방향(횟수·거래당%):", " · ".join(f"{k} {v[0]}회 {v[1]:+.2f}%" for k, v in b["reg"].items()))
+        print("  못 들어간 신호:", b["skipped"])
+    # 구간별 흐름: 현재 방식과 주요 조합
+    print("\n===== 구간별 손익(USDT, base 모양) — BTC 변화와 함께")
+    keys = ["지금 방식(익절에서 바로 정리)", "익절 뒤 추적 1.0% 간격", "익절 뒤 추적 2.0% 간격", "절반 익절 + 절반 추적 1.0%"]
+    for w in range(NW):
+        s0 = W0 + w * STEP
+        e = min(s0 + STEP, NT) - 1
+        row = " · ".join(f"{k[:10]} {out['spaces']['base'][k]['winPnl'][w]:+6.1f}" for k in keys if w < len(out['spaces']['base'][k]['winPnl']))
+        print(f"[{w + 1:>2}] {kst(T[s0])}~ BTC {(bc[e] / bc[s0] - 1) * 100:+5.1f}% · {row}")
+    for sp in out["spaces"]:
+        for r in out["spaces"][sp].values():
+            r.pop("winPnl", None)
+    json.dump(out, open("bt_summary.json", "w"), ensure_ascii=False, indent=1)
     print(f"\n소요 {time.time() - t0:.0f}초")
 
 
