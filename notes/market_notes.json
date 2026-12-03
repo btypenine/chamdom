@@ -232,6 +232,17 @@
     "https://www.tokenpost.com/news/investing/67665"
    ],
    "confirmed": false
+  },
+  {
+   "at": "2026-12-04T06:33:00+09:00",
+   "btcMove": "엔진 BTC 2시간 +5.28%(06:30 활동기록), 24h -12.3%→-9.0%(1시간 사이 약 +3.5% 반등 추정), 국면 '하락' 유지",
+   "summary": "사실: 12/3 미국 장 중 BTC가 2년 최저(약 5.2만 달러)에서 5.5만 달러 근처로 반등했다는 보도 다수, 배경으로 암호화폐 업계 CEO들이 '암호 위협' 우려를 진정시켰다는 보도. 추정: 06시 무렵 반등이 이 흐름의 연장. 반등 중 06:30 숏 4건 실주문 진입(SOL·TAO·ENA·ETH)으로 실보유 숏 9건(약 710 USDT), 미실현 -5.9 USDT. 전부 보호 손절 걸림, 전부 손절 시 약 -37.9 USDT(하루 한도 안).",
+   "sources": [
+    "https://beincrypto.com/bitcoin-rebounds-wall-street-open-encryption/",
+    "https://gokhshtein.com/news/2026-12-03-bitcoin-rebounds-to-55k-after-dropping-to-28-month-low-of",
+    "https://cryptobriefing.com/bitcoin-hits-2026-low-of-52033-on-coinbase-rebounds-to-53816/"
+   ],
+   "confirmed": false
   }
  ]
 }
