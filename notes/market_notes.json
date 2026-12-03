@@ -221,6 +221,17 @@
    "summary": "급락 뒤 기술적 반등(추정). 반등 중 숏 손절 3연속(ASTER·AIOT·BNB)+SKYAI 거래소 보호 손절 → 23:08 연속손실 2시간 쉼. 원인 뉴스는 확인 못함(검색에 이번 반등 기사 없음)",
    "sources": [],
    "confirmed": false
+  },
+  {
+   "at": "2026-12-04T03:33:00+09:00",
+   "btcMove": "BTC 03:00 52,799 → 03:33 51,873(약 -1.75%/33분), BTC 2시간 -4.11%(03:15 활동기록), 엔진 24h -10.14%→-12.79%, 국면 하락",
+   "summary": "사실: 여러 매체가 12/3 BTC가 5.2만 달러 아래로 밀려 2년 최저, 하루 약 -15%, 청산 20억 달러 이상이라고 보도. 보도된 배경은 NSA·CISA의 AI 발전에 따른 암호 위협 경고('양자/암호 위험' 우려). 추정: 오늘 새벽 추가 하락이 같은 흐름의 연장인지, 새 뉴스 때문인지는 확정 못함. 숏 실보유 7건 미실현 +1.7, 오늘 실주문 +36.2 USDT.",
+   "sources": [
+    "https://www.theblock.co/news/markets/2026-12-03-bitcoin-plunges-15-amid-renewed-cryptography-warnings-as-liquidations-top-2-billion-449627",
+    "https://techstartups.com/2026/12/03/bitcoin-crashes-below-52000-hits-two-year-low-as-ai-cryptography-fears-shake-crypto-markets/",
+    "https://www.tokenpost.com/news/investing/67665"
+   ],
+   "confirmed": false
   }
  ]
 }
