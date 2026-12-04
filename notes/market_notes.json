@@ -243,6 +243,13 @@
     "https://cryptobriefing.com/bitcoin-hits-2026-low-of-52033-on-coinbase-rebounds-to-53816/"
    ],
    "confirmed": false
+  },
+  {
+   "at": "2026-12-04T11:33:00+09:00",
+   "btcMove": "엔진 BTC 흐름 지표 -2.09%(기준 1.0), 24h -10.58%→-12.06%, BTC 약 52,180, 국면 하락",
+   "summary": "사실: 하락 추세 속 추가 약세. 추정: 12/3 '암호 위협' 우려 급락 흐름의 연장. 이 시각 원인 기사는 찾지 못함. 숏 실보유 9건 미실현 +3.7 USDT.",
+   "sources": [],
+   "confirmed": false
   }
  ]
 }
