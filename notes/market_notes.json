@@ -278,6 +278,17 @@
     "https://theblock.co/news/markets/2026-12-01-bitcoin-flirts-with-60000-after-worst-month-since-june-2022-448213"
    ],
    "confirmed": false
+  },
+  {
+   "at": "2026-12-05T05:33:00+09:00",
+   "btcMove": "엔진 BTC 흐름 지표 -4.02%(기준 1.0), 24h -3.75%→-8.9%(1시간 사이 약 -5%p), 국면 하락",
+   "summary": "사실: 12/5 보도 'BTC 2024년 이후 처음 5만 달러 아래로'(장중 -5.57%), AI·양자 보안 우려(NSA 경고) 뒤 2년 최저. 추정: 새벽 급락은 같은 공포 흐름 연장·5만 지지선 붕괴에 따른 청산 연쇄로 보이나 이 시각 직접 계기는 확인 못함. 숏 실보유 9건 미실현 +8.0 USDT, 오늘 실주문 +31.0 USDT.",
+   "sources": [
+    "https://www.24newshd.tv/05-Dec-2026/bitcoin-falls-dollar-50-000-first-time-since-2024",
+    "https://www.tokenpost.com/news/investing/68696",
+    "https://en.bloomingbit.io/feed/news/125927"
+   ],
+   "confirmed": true
   }
  ]
 }
