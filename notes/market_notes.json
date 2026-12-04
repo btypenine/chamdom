@@ -289,6 +289,16 @@
     "https://en.bloomingbit.io/feed/news/125927"
    ],
    "confirmed": true
+  },
+  {
+   "at": "2026-12-05T06:33:00+09:00",
+   "btcMove": "엔진 BTC 흐름 지표 -3.0%(2시간, 기준 1.0), 24h -8.9%→-11.33%(1시간 사이 약 -2.4%p), 국면 하락",
+   "summary": "사실: 12월 초부터 BTC 급락세 지속(The Block 12/1 '최악의 달', 12/5 '5만 달러 붕괴' 보도). 추정: 06시 무렵 추가 하락은 같은 공포·청산 흐름 연장으로 보이며 이 시각 새 계기 뉴스는 확인 못함. 숏 실보유 9건 미실현 +4.6 USDT, 오늘 실주문 +31.0 USDT.",
+   "sources": [
+    "https://theblock.co/news/markets/2026-12-01-bitcoin-flirts-with-60000-after-worst-month-since-june-2022-448213",
+    "https://sherwood.news/crypto/bitcoin-off-to-a-violent-december/"
+   ],
+   "confirmed": false
   }
  ]
 }
