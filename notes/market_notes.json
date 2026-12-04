@@ -299,6 +299,17 @@
     "https://sherwood.news/crypto/bitcoin-off-to-a-violent-december/"
    ],
    "confirmed": false
+  },
+  {
+   "at": "2026-12-05T08:33:00+09:00",
+   "btcMove": "엔진 BTC 흐름 지표 2시간 -9.43%(08:15 기준), 24h -11.34%→-15.11%(1시간 사이 약 -3.8%p), 국면 하락",
+   "summary": "사실: CoinDesk·CNBC 12/4(미국시간) 보도 — BTC 2024년 이후 처음 5만 달러 아래, 이어 4.9만 달러도 붕괴. 보도된 배경은 AI가 암호를 깰 수 있다는 양자·보안 우려(NSA 경고)와 OpenAI 매출 보고 뒤 AI·기술주 매도 확산. 일부 매체는 4.2만 달러까지 급락·이틀새 약 19% 하락이라고 보도(교차 확인 안 됨). 추정: 08시 전후 급락은 같은 공포 흐름에 강제 청산이 겹친 것으로 보임. 엔진은 07:40~08:07 숏 익절 다수로 오늘 실주문 +103 USDT, 현재 숏 5건(약 476 USDT) 보유.",
+   "sources": [
+    "https://www.coindesk.com/tech/2026/12/04/live-news-bitcoin-tests-usd50-000-as-openai-revenue-report-sparks-global-tech-selloff",
+    "https://www.cnbc.com/2026/12/04/bitcoin-price-today-quantum-fears.html",
+    "https://cryptobriefing.com/bitcoin-plunges-42000-crypto-selloff/"
+   ],
+   "confirmed": true
   }
  ]
 }
