@@ -269,6 +269,15 @@
     "https://www.rttnews.com/3719499/bitcoin-rebounds-after-cryptography-worries.aspx"
    ],
    "confirmed": false
+  },
+  {
+   "at": "2026-12-05T00:33:00+09:00",
+   "btcMove": "엔진 BTC 흐름 지표 -2.32%(기준 1.0), 24h -1.94%→-5.43%(1시간 사이 약 -3.5%p), 국면 하락",
+   "summary": "사실: 12월 초 BTC 약세·위험회피 흐름 보도(The Block 12/1 '6만 달러 근처, 2022년 6월 이후 최악의 달'). 추정: 자정 무렵 추가 하락은 같은 약세 연장으로 보이나 이 시각 구체적 계기 뉴스는 확인 못함. 숏 실보유 8건 미실현 +6.4 USDT, 오늘 실주문 +19.3 USDT.",
+   "sources": [
+    "https://theblock.co/news/markets/2026-12-01-bitcoin-flirts-with-60000-after-worst-month-since-june-2022-448213"
+   ],
+   "confirmed": false
   }
  ]
 }
