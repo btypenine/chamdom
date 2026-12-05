@@ -368,6 +368,16 @@
     "https://sherwood.news/crypto/bitcoin-off-to-a-violent-december/"
    ],
    "confirmed": false
+  },
+  {
+   "at": "2026-12-06T02:33:00+09:00",
+   "btcMove": "엔진 BTC 흐름 지표 2시간 01:32 -2.59% → 02:30 +3.34%, 24h -16.83%→-12.19%(1시간 사이 약 +4.6%p 반등), 국면 하락 유지",
+   "summary": "사실: 12월 급락(11월 월간 -23%, ETF 유출 보도) 이후 구간에서 BTC가 1시간 새 급반등. 이 반등의 직접 원인 뉴스는 확인 못 함. 추정: 01시대 재하락 뒤 숏 청산·기술적 반등. 엔진: 반등 중 02:30 숏 실주문 3건(ZKC·HAEDAL·AVAX) 추가 진입해 숏 7·롱 1(순노출 -516 USDT), 전부 보호 손절 걸림(전부 손절 시 약 -37 USDT, 하루 한도 안). 01:53 SKYAI 숏 -3.09, 02:05 ZKP 숏 -4.86 손절.",
+   "sources": [
+    "https://www.fxstreet.com/cryptocurrencies/news/bitcoin-bounces-to-61-000-after-worst-month-since-2022-etf-outflows-hit-ninth-straight-day-202612011231",
+    "https://www.rttnews.com/3719499/bitcoin-rebounds-after-cryptography-worries.aspx"
+   ],
+   "confirmed": false
   }
  ]
 }
