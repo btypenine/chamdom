@@ -348,6 +348,16 @@
     "https://sherwood.news/crypto/bitcoin-off-to-a-violent-december/"
    ],
    "confirmed": false
+  },
+  {
+   "at": "2026-12-05T23:33:00+09:00",
+   "btcMove": "엔진 BTC 흐름 지표 2시간 +3.51%(기준 1.0), 24h -19.5%→-15.95%(1시간 사이 약 +3.5%p 반등), 국면 하락 유지",
+   "summary": "사실: 12월 초부터 이어진 BTC 급락(월간 최악·ETF 유출 보도) 뒤 구간. 이 시각 반등의 새 계기 뉴스는 확인 못함. 추정: 21시대 투매 뒤 숏 청산·기술적 반등. 엔진: 숏 실보유 6건(약 529 USDT) 모두 역풍, 미실현 -7.8 USDT, 전부 손절 시 약 -26 USDT(하루 한도 안). 23:19 AAVE 숏 -4.52, 23:24 ALGO 숏 -2.19 손절 뒤 ALGO 숏 재진입.",
+   "sources": [
+    "https://www.rttnews.com/3719499/bitcoin-rebounds-after-cryptography-worries.aspx",
+    "https://cointelegraph.com/markets/bitcoin-price-rebounds-biggest-monthly-loss-june-2022"
+   ],
+   "confirmed": false
   }
  ]
 }
