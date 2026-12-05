@@ -310,6 +310,16 @@
     "https://cryptobriefing.com/bitcoin-plunges-42000-crypto-selloff/"
    ],
    "confirmed": true
+  },
+  {
+   "at": "2026-12-05T10:33:00+09:00",
+   "btcMove": "엔진 BTC 흐름 지표 -1.54%(기준 1.0), 24h -15.23%→-16.86%(1시간 사이 약 -1.6%p), 국면 하락",
+   "summary": "사실: 12월 초부터 BTC 급락세 지속(5만 달러 붕괴 보도). 추정: 10시 무렵 추가 하락은 같은 흐름의 연장으로 보이며 이 시각 새 계기 뉴스는 확인 못함. 엔진은 연속 3번 손실 쉼(~11:16까지), 숏 실보유 2건(약 198 USDT) 미실현 +1.7 USDT.",
+   "sources": [
+    "https://sherwood.news/crypto/bitcoin-off-to-a-violent-december/",
+    "https://theblock.co/news/markets/2026-12-01-bitcoin-flirts-with-60000-after-worst-month-since-june-2022-448213"
+   ],
+   "confirmed": false
   }
  ]
 }
