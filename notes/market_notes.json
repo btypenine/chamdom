@@ -320,6 +320,15 @@
     "https://theblock.co/news/markets/2026-12-01-bitcoin-flirts-with-60000-after-worst-month-since-june-2022-448213"
    ],
    "confirmed": false
+  },
+  {
+   "at": "2026-12-05T13:33:00+09:00",
+   "btcMove": "엔진 BTC 흐름 지표 2시간 +1.56%(기준 1.0), 24h -15.5%→-13.91%(1시간 사이 약 +1.6%p 반등), 국면 하락",
+   "summary": "사실: 12/4~5 5만 달러 붕괴 급락 뒤 반등 흐름. 일부 매체가 '암호(양자) 우려 뒤 BTC 반등' 보도(시각 교차 확인 안 됨). 추정: 13시 무렵 상승은 급락 뒤 숏 청산·기술적 반등으로 보이며 새 계기 뉴스는 확인 못함. 엔진: UNI 숏 실주문 손절 -5.07 USDT(13:10), ARIA 숏 실보유 1건 미실현 -3.7 USDT(손절 -5% 근처).",
+   "sources": [
+    "https://www.rttnews.com/3719499/bitcoin-rebounds-after-cryptography-worries.aspx"
+   ],
+   "confirmed": false
   }
  ]
 }
