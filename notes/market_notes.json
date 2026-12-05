@@ -338,6 +338,16 @@
     "https://theblock.co/news/markets/2026-12-01-bitcoin-flirts-with-60000-after-worst-month-since-june-2022-448213"
    ],
    "confirmed": false
+  },
+  {
+   "at": "2026-12-05T21:33:00+09:00",
+   "btcMove": "엔진 BTC 흐름 지표 -3.57%(기준 1.0), 24h -13.83%→-19.55%(1시간 사이 약 -5.7%p), 국면 하락",
+   "summary": "사실: 12월 초부터 이어진 BTC 급락(월간 최악·ETF 유출 보도)의 연장 구간. 이 시각 새 계기 뉴스는 확인 못함. 추정: 19시대 하락 재개 뒤 추가 투매·강제 청산 겹침 가능성. 엔진: 쉼 종료 직후 21:30 숏 실주문 6건(약 596 USDT) 동시 진입, 6건 모두 보호 손절 걸림(전부 손절 시 약 -26 USDT, 하루 한도 안). 모의 숏 익절 다수(WLFI·ARB·BIGTIME·JCT·LINK·MON·ZEC 약 +3%).",
+   "sources": [
+    "https://www.mitrade.com/insights/news/live-news/article-3-2286873-20261201",
+    "https://sherwood.news/crypto/bitcoin-off-to-a-violent-december/"
+   ],
+   "confirmed": false
   }
  ]
 }
