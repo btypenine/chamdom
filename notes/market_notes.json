@@ -358,6 +358,16 @@
     "https://cointelegraph.com/markets/bitcoin-price-rebounds-biggest-monthly-loss-june-2022"
    ],
    "confirmed": false
+  },
+  {
+   "at": "2026-12-06T01:33:00+09:00",
+   "btcMove": "BTC 2시간 변동이 00:45 +1.17% → 01:32 -2.59%로 바뀜(봇 BTC 흐름 지표). 1시간 하락폭은 약 -2~3%로 추정, 24h -16.83%",
+   "summary": "사실: 00:45~01:32 사이 BTC가 23시대 반등분을 되돌리며 다시 하락, 24시간 낙폭 -15.6%→-16.8%로 확대. 추정: 12월 초부터 이어진 위험회피·ETF 유출 흐름의 연장으로 보이나 이 1시간의 직접 원인 뉴스는 확인 못 함.",
+   "sources": [
+    "https://www.mitrade.com/insights/news/live-news/article-3-2286873-20261201",
+    "https://sherwood.news/crypto/bitcoin-off-to-a-violent-december/"
+   ],
+   "confirmed": false
   }
  ]
 }
