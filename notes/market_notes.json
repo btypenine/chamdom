@@ -329,6 +329,15 @@
     "https://www.rttnews.com/3719499/bitcoin-rebounds-after-cryptography-worries.aspx"
    ],
    "confirmed": false
+  },
+  {
+   "at": "2026-12-05T19:33:00+09:00",
+   "btcMove": "엔진 BTC 흐름 지표 -3.17%(기준 1.0), 24h -12.36%→-15.58%(1시간 사이 약 -3.2%p), 모의 BTC 숏 44,443(18:45)→익절 약 43,000(19:31), 국면 하락",
+   "summary": "사실: 12월 초부터 이어진 BTC 급락(5만 달러 붕괴 보도)의 연장 구간. 이 시각 새 계기 뉴스는 확인 못함. 추정: 13~14시 반등 뒤 다시 하방 재개, 강제 청산 겹침 가능성. 엔진: 실주문 쉬는 중(보호 손절 실패 쉼 ~21:00), 숏 실보유 2건(FIL·HAEDAL 약 186 USDT) 미실현 +4.0 USDT, 모의 숏 익절 다수(BTC·BIGTIME 규칙 통과).",
+   "sources": [
+    "https://theblock.co/news/markets/2026-12-01-bitcoin-flirts-with-60000-after-worst-month-since-june-2022-448213"
+   ],
+   "confirmed": false
   }
  ]
 }
