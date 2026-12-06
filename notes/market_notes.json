@@ -378,6 +378,15 @@
     "https://www.rttnews.com/3719499/bitcoin-rebounds-after-cryptography-worries.aspx"
    ],
    "confirmed": false
+  },
+  {
+   "at": "2026-12-06T12:33:00+09:00",
+   "btcMove": "2시간 +2.2% (1시간 기준 ±1.5% 급변은 미확인)",
+   "summary": "사실: 엔진 기록상 BTC 2시간 상승폭 11:15 +1.05% → 12:15 +1.85% → 12:32 +2.23%, 24h 등락 -1.24%→+0.03%로 회복, 국면 횡보. 추정: 12/03~05 급락 뒤 기술적 반등 연장. 오늘 직접 원인 뉴스는 검색에서 확인 못함.",
+   "sources": [
+    "https://alpha-maven.com/news/crypto/bitcoin-price-rebounds-above-61000-in-early-december-the-cryptonomist"
+   ],
+   "confirmed": false
   }
  ]
 }
