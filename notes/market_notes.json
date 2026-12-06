@@ -406,6 +406,17 @@
     "https://news.bgov.com/capital-markets/bitcoin-holds-above-60-000-as-tech-shares-rally-on-ai-trade"
    ],
    "confirmed": false
+  },
+  {
+   "at": "2026-12-06T22:33:00+09:00",
+   "btcMove": "BTC 2시간 +5.24%(21:45)·+3.41%(22:00), 24시간 +8.76%→+10.92% (엔진 btcFlow·activity 기준, 1시간 ±1.5% 이상으로 추정)",
+   "summary": "사실: 엔진 국면 '상승', 실보유 숏 4건 전부 평가손(합계 약 -10.5 USDT), 22:10 COMP·22:30 BCH 숏 실주문 손절, 22:10부터 연속 3번 손실로 2시간 쉼. 검색 기사: 주말 BTC 반등(46K 위 회복 보도)·알트 동반 급등. 이 시각 직접 원인 기사는 확인 못 함(추정: 11월 급락 뒤 주말 반등 연장·숏 청산).",
+   "sources": [
+    "https://crypto.news/bitcoin-price-starknet-algorand-weekend-market-watch/",
+    "https://businessupturn.com/usa/money/cryptocurrency/crypto-markets-surge-across-the-board-on-sunday-morning/",
+    "https://finfly.news/en/crypto/crypto-prices-2026-12-06"
+   ],
+   "confirmed": false
   }
  ]
 }
