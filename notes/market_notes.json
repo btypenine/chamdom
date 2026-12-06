@@ -397,6 +397,15 @@
     "https://news.bgov.com/capital-markets/bitcoin-holds-above-60-000-as-tech-shares-rally-on-ai-trade"
    ],
    "confirmed": false
+  },
+  {
+   "at": "2026-12-06T21:33:00+09:00",
+   "btcMove": "BTC 2시간 +2.09%, 24시간 +2.51%→+8.76%(엔진 btcFlow·regime 기준, 1시간 폭 ±1.5% 여부는 미확인)",
+   "summary": "사실: 엔진 국면 '상승' 유지, 실보유 숏 7건 전부 평가손(합계 약 -19.6 USDT), 모의 숏 손절 연속(OP·BARD·LINK). 24h 수치 급변은 24시간 전 저점이 기준에 들어간 영향일 수 있음(추정). 오늘 직접 원인 기사는 검색에서 확인 못함 — 12월 초 반등 흐름의 연장으로 추정.",
+   "sources": [
+    "https://news.bgov.com/capital-markets/bitcoin-holds-above-60-000-as-tech-shares-rally-on-ai-trade"
+   ],
+   "confirmed": false
   }
  ]
 }
