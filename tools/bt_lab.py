@@ -1,12 +1,15 @@
 # -*- coding: utf-8 -*-
-"""bt-lab 실험 18: 익절 지점에서 바로 팔지 않고 '추적 익절'로 바꾸면 나은가 (대표님 요청 12-03 20:01)
-요청: "수익권에 들어서면 익절 기준에서 바로 익절하지 말고 관찰하다가 많이 오르면 쭉 유지하고, 최고 수익률에서 특정 수치만큼 낮아졌을 때 익절하면 더 좋지 않나?"
-실험 8 의 '추적 손절(+1.5% 뒤 1.0% 간격)'은 익절 전부터 따라붙어 이긴 거래를 일찍 끊었음(거래당 -0.076%). 이번에는 익절 지점에 닿은 뒤에만 추적으로 바뀜 → 다른 질문.
-방법: 실험 8 과 같은 틀(실제 선물 15분봉, 학습 20일 → 다음 5일, 거래대금 상위 40종목, 한 계좌처럼 시간순, 수수료 0.05%x2 + 밀림 0.02%x2, 1회 50 USDT)
-- 익절 지점에 닿으면: 최고가를 익절 가격으로 두고 그 아래 '간격'%에 손절선을 올림(그 봉 종가가 손절선 아래면 그 봉 종가로 정리)
-- 다음 봉부터: 먼저 저가가 손절선에 닿았는지 보고(시가가 이미 아래면 시가로) → 아니면 최고가 갱신·손절선 올림(보수적인 순서)
-- 원래 최대 보유 시간이 지나면 종가로 정리 · '절반만' = 익절에서 절반 정리, 나머지 절반만 추적
-- 추적 정리는 시장가라 밀림을 더 얹은 경우도 봄(+0.1%, +0.3%)
+"""bt-lab 실험 19: 장이 오를 때 숏 대응 + 깊은 손실 조기 정리 (대표님 요청 12-08)
+배경: 실주문 한 달 수익이 급락한 이틀에 몰려 있고, 하루 손익과 BTC 24시간 등락의 상관이 -0.89. 보유 중 국면이 바뀐 숏 141회는 거래당 -0.55%.
+질문 1: BTC 24시간이 +1.5% 이상(엔진의 '상승' 국면)이 되면 숏을 어떻게 다루는 게 나은가
+  - 새 숏 안 함 / 상승으로 바뀌는 순간 보유 숏 정리(모두·손실만·수익만) / 수익 숏 본전 손절 / 숏 손절 좁힘 / 조합
+  - 문턱 +3%, BTC 2시간 +1% 기준도 같이 봄
+질문 2: 깊은 손실 조기 정리(손절폭 4% 이상인 거래가 순손익 -2.5%에 닿으면 정리)가 135일 기준으로도 나은가
+방법: 실험 18 과 같은 틀(실제 선물 15분봉, 학습 20일 → 다음 5일, 거래대금 상위 40종목, 한 계좌처럼 시간순, 수수료 0.05%x2 + 밀림 0.02%x2, 1회 50 USDT)
+- 국면은 직전 봉 종가까지의 BTC 로 계산 → 이번 봉 시가에 행동(미래 값 안 씀)
+- '바뀌는 순간 정리' = 직전 봉은 상승이 아니었고 이번 봉은 상승인 봉의 시가로 정리
+- 본전 손절·손절 좁힘은 상승 국면인 동안 계속 적용
+- 오르는 날/내리는 날 합계 = BTC 가 그날(96봉) +1.5% 이상 / -1.5% 이하였던 날의 손익 합
 분석 전용 — 봇 동작에는 영향 없음
 """
 import io, json, math, os, random, sys, time, zipfile, zlib
@@ -253,7 +256,9 @@ def sel_task(args):
 # ---------------- 포트폴리오 진행 ----------------
 BASE_P = {"max_open": 10, "side_cap": None, "net_cap": None, "regime": False, "flow": None, "be": None, "trail": None,
           "tstop": None, "sl_cap": None, "hold_cap": None, "hedge": None, "hedge_band": 25.0, "hedge_free": 0.0,
-          "tpt": None, "tpt_half": False, "tpt_slip": 0.0}
+          "tpt": None, "tpt_half": False, "tpt_slip": 0.0,
+          "no_short_up": False, "up_close": None, "up_be": None, "up_sl": None, "up_thr": REG_UP, "up_src": "24h", "up_slip": 0.0,
+          "deep_cut": None}
 
 
 def simulate(sel, W0, NW, P):
@@ -267,12 +272,16 @@ def simulate(sel, W0, NW, P):
     eq = []
     skipped = {"cap": 0, "side": 0, "net": 0, "regime": 0, "flow": 0}
     max_same = 0
+    prev_up = False
     sigsets = [{sym: set(info["sig"]) for sym, info in sel[w]} for w in range(NW)]
     for i in range(W0, NT):
         w = min((i - W0) // STEP, NW - 1)
         b24 = (bc[i - 1] / bc[i - 1 - REG_BARS] - 1) * 100
         b2 = (bc[i - 1] / bc[i - 1 - FLOW_BARS] - 1) * 100
         reg = "상승" if b24 >= REG_UP else ("하락" if b24 <= REG_DOWN else "횡보")
+        up = (b2 if P["up_src"] == "2h" else b24) >= P["up_thr"]
+        flip = up and not prev_up
+        prev_up = up
         # 1) 진입 (직전 봉 신호 → 이번 봉 시가)
         for sym, info in sel[w]:
             if (i - 1) not in sigsets[w][sym] or sym in pos or cool.get(sym, 0) > i or not D[sym]["ok"][i]:
@@ -292,6 +301,9 @@ def simulate(sel, W0, NW, P):
             if P["regime"] and ((reg == "상승" and side == "short") or (reg == "하락" and side == "long")):
                 skipped["regime"] += 1
                 continue
+            if P["no_short_up"] and up and side == "short":
+                skipped["regime"] += 1
+                continue
             if P["flow"] is not None and b2 * (1 if side == "short" else -1) >= P["flow"]:
                 skipped["flow"] += 1
                 continue
@@ -303,6 +315,10 @@ def simulate(sel, W0, NW, P):
             hold = spec["hold"] if P["hold_cap"] is None else min(spec["hold"], P["hold_cap"])
             pos[sym] = {"side": side, "entry": entry, "tp": cb.target_price(entry, spec["tp"]), "stop": entry * (1 + slp / 100),
                         "j": i, "hold": hold, "maxfav": 0.0, "reg": reg, "beta": info["beta"], "moved": False}
+            if P["deep_cut"] and abs(slp) >= P["deep_cut"][0]:
+                dc = entry * (1 - P["deep_cut"][1] / 100) / ((1 - SLIP) * (1 - FEE))
+                if dc > pos[sym]["stop"]:
+                    pos[sym]["stop"], pos[sym]["dc"] = dc, True
         nl = sum(1 for p in pos.values() if p["side"] == "long")
         max_same = max(max_same, nl, len(pos) - nl)
         # 2) 청산
@@ -316,7 +332,23 @@ def simulate(sel, W0, NW, P):
             else:
                 o, h, l, c = 1 / d["o"][i], 1 / d["l"][i], 1 / d["h"][i], 1 / d["c"][i]
             ex = why = None
-            if p.get("ton"):                                     # 익절 지점에 닿은 뒤 추적 중
+            if up and p["side"] == "short" and p["j"] < i and not p.get("ton"):
+                onet = (o * (1 - SLIP) * (1 - FEE) / p["entry"] - 1) * 100      # 이번 봉 시가 기준 순손익
+                m = P["up_close"]
+                if flip and m and (m == "all" or (m == "lose" and onet < 0) or (m == "win" and onet >= 0)):
+                    ex, why = o * (1 - P["up_slip"] / 100), "상승정리"
+                else:
+                    if P["up_be"] is not None and onet >= P["up_be"]:
+                        ns_ = p["entry"] * (1 + 0.05 / 100) / ((1 - SLIP) * (1 - FEE))
+                        if ns_ > p["stop"]:
+                            p["stop"], p["moved"] = ns_, True
+                    if P["up_sl"] is not None:
+                        ns_ = p["entry"] * (1 + P["up_sl"] / 100)
+                        if ns_ > p["stop"]:
+                            p["stop"], p["moved"] = ns_, True
+            if ex is not None:
+                pass
+            elif p.get("ton"):                                     # 익절 지점에 닿은 뒤 추적 중
                 if l <= p["stop"]:
                     ex, why = (p["stop"] if o >= p["stop"] else o), "추적익절"
                 elif i - p["j"] >= p["hold"]:
@@ -325,7 +357,7 @@ def simulate(sel, W0, NW, P):
                     p["peak"] = max(p["peak"], h)
                     p["stop"] = max(p["stop"], p["peak"] * (1 - P["tpt"] / 100))
             elif l <= p["stop"]:
-                ex, why = (p["stop"] if o >= p["stop"] else o), ("본전·추적" if p["moved"] else "손절")
+                ex, why = (p["stop"] if o >= p["stop"] else o), ("본전·좁힘" if p["moved"] else ("조기정리" if p.get("dc") else "손절"))
             elif h >= p["tp"] and P["tpt"]:
                 p["ton"], p["peak"] = True, p["tp"]
                 p["tpPct"] = (p["tp"] * (1 - SLIP) * (1 - FEE) / p["entry"] - 1) * 100
@@ -376,10 +408,11 @@ def simulate(sel, W0, NW, P):
                 hedge_fee += abs(target - H) * (FEE + SLIP)
                 H = target
         eq.append(realized + hedge_pnl - hedge_fee + unreal)
-    return summarize(trades, eq, hedge_pnl, hedge_fee, skipped, max_same, NW)
+    bday = [(bc[min(NT - 1, W0 + k + 95)] / bc[W0 + k - 1] - 1) * 100 for k in range(0, NT - W0, 96)]
+    return summarize(trades, eq, hedge_pnl, hedge_fee, skipped, max_same, NW, bday)
 
 
-def summarize(trades, eq, hedge_pnl, hedge_fee, skipped, max_same, NW):
+def summarize(trades, eq, hedge_pnl, hedge_fee, skipped, max_same, NW, bday=()):
     n = len(trades)
     pcts = [t[3] for t in trades]
     wins = sum(1 for x in pcts if x > 0)
@@ -388,6 +421,9 @@ def summarize(trades, eq, hedge_pnl, hedge_fee, skipped, max_same, NW):
         peak = max(peak, v)
         dd = min(dd, v - peak)
     days = [eq[min(len(eq) - 1, k + 95)] - (eq[k - 1] if k else 0.0) for k in range(0, len(eq), 96)]
+    upd = [x for x, b in zip(days, bday) if b >= REG_UP]
+    dnd = [x for x, b in zip(days, bday) if b <= REG_DOWN]
+    fld = [x for x, b in zip(days, bday) if REG_DOWN < b < REG_UP]
     md = sum(days) / len(days) if days else 0
     sd = (sum((x - md) ** 2 for x in days) / len(days)) ** 0.5 if days else 0
     wins_w = [eq[min(len(eq) - 1, k + STEP - 1)] - (eq[k - 1] if k else 0.0) for k in range(0, len(eq), STEP)]
@@ -417,7 +453,8 @@ def summarize(trades, eq, hedge_pnl, hedge_fee, skipped, max_same, NW):
             "tpt": [len([t for t in trades if t[8] is not None]),
                     round(sum(t[3] for t in trades if t[8] is not None) / max(1, len([t for t in trades if t[8] is not None])), 3),
                     round(sum(t[8] for t in trades if t[8] is not None) / max(1, len([t for t in trades if t[8] is not None])), 3)],
-            "half": [round(sum(wins_w[:len(wins_w) // 2]), 1), round(sum(wins_w[len(wins_w) // 2:]), 1)]}
+            "half": [round(sum(wins_w[:len(wins_w) // 2]), 1), round(sum(wins_w[len(wins_w) // 2:]), 1)],
+            "upDays": [len(upd), round(sum(upd), 1)], "downDays": [len(dnd), round(sum(dnd), 1)], "flatDays": [len(fld), round(sum(fld), 1)]}
 
 
 def line(name, r):
@@ -425,24 +462,33 @@ def line(name, r):
             f"(거래 {r['tradePnl']:+.1f} 헤지 {r['hedge']:+.1f}·비용 {r['hedgeFee']:.1f}) · 최대낙폭 {r['dd']:+6.1f} · 최악하루 {r['worstDay']:+5.1f} · "
             f"샤프 {r['sharpe']:+.2f} · 플러스 구간 {r['posWin']} 날 {r['posDays']} · 롱 {r['long'][0]}회 {r['long'][1]:+.2f}% "
             f"숏 {r['short'][0]}회 {r['short'][1]:+.2f}% · 같은방향 최대 {r['maxSame']} · 앞/뒤 절반 {r['half'][0]:+.1f}/{r['half'][1]:+.1f}"
+            f" · 오르는 날 {r['upDays'][0]}일 {r['upDays'][1]:+.1f} / 내리는 날 {r['downDays'][0]}일 {r['downDays'][1]:+.1f} / 그 밖 {r['flatDays'][0]}일 {r['flatDays'][1]:+.1f}"
             + (f" · 익절 지점 닿은 거래 {r['tpt'][0]}회 실제 {r['tpt'][1]:+.2f}% (바로 익절했다면 {r['tpt'][2]:+.2f}%)" if r['tpt'][0] else ""))
 
 
 VARIANTS = [
-    ("지금 방식(익절에서 바로 정리)", {}),
-    ("익절 뒤 추적 0.5% 간격", {"tpt": 0.5}),
-    ("익절 뒤 추적 1.0% 간격", {"tpt": 1.0}),
-    ("익절 뒤 추적 1.5% 간격", {"tpt": 1.5}),
-    ("익절 뒤 추적 2.0% 간격", {"tpt": 2.0}),
-    ("익절 뒤 추적 3.0% 간격", {"tpt": 3.0}),
-    ("절반 익절 + 절반 추적 1.0%", {"tpt": 1.0, "tpt_half": True}),
-    ("절반 익절 + 절반 추적 2.0%", {"tpt": 2.0, "tpt_half": True}),
-    ("추적 1.0% + 정리 밀림 0.1%", {"tpt": 1.0, "tpt_slip": 0.1}),
-    ("추적 1.0% + 정리 밀림 0.3%", {"tpt": 1.0, "tpt_slip": 0.3}),
-    ("추적 2.0% + 정리 밀림 0.3%", {"tpt": 2.0, "tpt_slip": 0.3}),
+    ("지금 방식", {}),
+    ("상승 국면엔 새 숏 안 함", {"no_short_up": True}),
+    ("국면 맞는 방향만(상승 숏·하락 롱 안 함)", {"regime": True}),
+    ("상승 전환 때 보유 숏 모두 정리", {"up_close": "all"}),
+    ("상승 전환 때 손실 숏만 정리", {"up_close": "lose"}),
+    ("상승 전환 때 수익 숏만 정리", {"up_close": "win"}),
+    ("상승 국면 수익 숏 본전 손절", {"up_be": 0.3}),
+    ("상승 국면 숏 손절 -2.5%로 좁힘", {"up_sl": -2.5}),
+    ("새 숏 안 함 + 보유 숏 모두 정리", {"no_short_up": True, "up_close": "all"}),
+    ("새 숏 안 함 + 손실 숏만 정리", {"no_short_up": True, "up_close": "lose"}),
+    ("새 숏 안 함 + 수익 숏 본전 손절", {"no_short_up": True, "up_be": 0.3}),
+    ("새 숏 안 함 + 숏 손절 -2.5%", {"no_short_up": True, "up_sl": -2.5}),
+    ("새 숏 안 함 + 모두 정리 + 정리 밀림 0.1%", {"no_short_up": True, "up_close": "all", "up_slip": 0.1}),
+    ("문턱 +3%: 새 숏 안 함", {"no_short_up": True, "up_thr": 3.0}),
+    ("문턱 +3%: 새 숏 안 함 + 모두 정리", {"no_short_up": True, "up_close": "all", "up_thr": 3.0}),
+    ("BTC 2시간 +1%: 새 숏 안 함", {"no_short_up": True, "up_src": "2h", "up_thr": 1.0}),
+    ("BTC 2시간 +1%: 새 숏 안 함 + 모두 정리", {"no_short_up": True, "up_close": "all", "up_src": "2h", "up_thr": 1.0}),
+    ("깊은 손실 조기 정리(-2.5%)", {"deep_cut": (4.0, 2.5)}),
+    ("깊은 손실 조기 정리(-3.5%)", {"deep_cut": (4.0, 3.5)}),
+    ("조기 정리(-2.5%) + 새 숏 안 함", {"deep_cut": (4.0, 2.5), "no_short_up": True}),
     ("같은 방향 최대 3", {"side_cap": 3}),
-    ("같은 방향 3 + 추적 1.0%", {"side_cap": 3, "tpt": 1.0}),
-    ("같은 방향 3 + 추적 2.0%", {"side_cap": 3, "tpt": 2.0}),
+    ("같은 방향 최대 3 + 새 숏 안 함", {"side_cap": 3, "no_short_up": True}),
 ]
 VARIANTS_ALT = VARIANTS
 
@@ -507,11 +553,11 @@ def main():
         print("  못 들어간 신호:", b["skipped"])
     # 구간별 흐름: 현재 방식과 주요 조합
     print("\n===== 구간별 손익(USDT, base 모양) — BTC 변화와 함께")
-    keys = ["지금 방식(익절에서 바로 정리)", "익절 뒤 추적 1.0% 간격", "익절 뒤 추적 2.0% 간격", "절반 익절 + 절반 추적 1.0%"]
+    keys = ["지금 방식", "상승 국면엔 새 숏 안 함", "새 숏 안 함 + 보유 숏 모두 정리", "깊은 손실 조기 정리(-2.5%)"]
     for w in range(NW):
         s0 = W0 + w * STEP
         e = min(s0 + STEP, NT) - 1
-        row = " · ".join(f"{k[:10]} {out['spaces']['base'][k]['winPnl'][w]:+6.1f}" for k in keys if w < len(out['spaces']['base'][k]['winPnl']))
+        row = " · ".join(f"{k[:12]} {out['spaces']['base'][k]['winPnl'][w]:+6.1f}" for k in keys if w < len(out['spaces']['base'][k]['winPnl']))
         print(f"[{w + 1:>2}] {kst(T[s0])}~ BTC {(bc[e] / bc[s0] - 1) * 100:+5.1f}% · {row}")
     for sp in out["spaces"]:
         for r in out["spaces"][sp].values():
