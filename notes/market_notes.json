@@ -426,6 +426,15 @@
     "https://www.theblock.co/news/markets/2026-12-04-bitcoin-falls-under-49000-first-time-february-2024-liquidations-near-1-billion-450679"
    ],
    "confirmed": false
+  },
+  {
+   "at": "2026-12-09T00:33:00+09:00",
+   "btcMove": "약 -1.6% (엔진 btcFlow 기준, 24h 변화 +2.43%→-0.74%)",
+   "summary": "사실: 엔진 기준 BTC가 최근 약 1.6% 하락, 국면 상승→횡보 전환. 추정: 특정 뉴스 원인 확인 안 됨(검색 결과에 이 시점 기사 없음). 실보유 9건 모두 숏이라 방향상 유리.",
+   "sources": [
+    "https://www.babypips.com/news/headline-bitcoin-price-drop-december-2026-quantum-encryption-liquidations"
+   ],
+   "confirmed": false
   }
  ]
 }
