@@ -435,6 +435,15 @@
     "https://www.babypips.com/news/headline-bitcoin-price-drop-december-2026-quantum-encryption-liquidations"
    ],
    "confirmed": false
+  },
+  {
+   "at": "2026-12-09T22:30:00+09:00",
+   "btcMove": "BTC 2시간 +2.16%, 24시간 +4.86%(1시간 전 +2.01%에서 급등)",
+   "summary": "사실: 엔진 기준 BTC 2시간 +2.16% 상승, 실보유 숏 8건 전부 손실 구간. 추정: 12/10 04:00 FOMC 발표 앞둔 선반영·숏 청산 가능성 — 원인 뉴스는 검색으로 확인 못 함",
+   "sources": [
+    "https://news.bgov.com/capital-markets/bitcoin-holds-above-60-000-as-tech-shares-rally-on-ai-trade"
+   ],
+   "confirmed": false
   }
  ]
 }
