@@ -444,6 +444,15 @@
     "https://news.bgov.com/capital-markets/bitcoin-holds-above-60-000-as-tech-shares-rally-on-ai-trade"
    ],
    "confirmed": false
+  },
+  {
+   "at": "2026-12-10T04:33:00+09:00",
+   "btcMove": "약 -2.2% (최근 1시간, FOMC 발표 04:00 직후; BTC 약 49,500)",
+   "summary": "[사실] FOMC 금리 결정 발표(한국시간 04:00) 직후 BTC 하락, 24시간 변동 +7.05%→+4.29%로 축소. [추정] CoinDesk 실시간 기사 제목상 '연준 금리 인상 + 추가 인상 시사'로 5만 달러 아래로 밀린 것으로 보임 — 본문 미확인.",
+   "sources": [
+    "https://www.coindesk.com/tech/2026/12/09/live-updates-bitcoin-challenges-usd50-000-ahead-of-fed-rate-hike"
+   ],
+   "confirmed": false
   }
  ]
 }
