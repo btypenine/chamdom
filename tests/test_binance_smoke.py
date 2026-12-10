@@ -139,6 +139,8 @@ class World:
             return {}
         if path == "/fapi/v1/userTrades":
             return []
+        if path == "/fapi/v1/income":
+            return []
         raise AssertionError(f"모르는 서명 경로 {method} {path}")
 
     # ----- requests 대신
@@ -262,6 +264,20 @@ class SmokeTest(unittest.TestCase):
             self.assertIn("ai-20261124-new", rep["aiDecisions"])
             self.assertIn("ai-old", rep["aiDecisions"])
             self.assertTrue(rep["savedAt"])
+            # 기록 전용 장부: 정리된 실주문 1건이 거래 장부 파일에 적히고, 보고서에 채점 누적이 실림
+            self.assertEqual(rep["score"]["total"]["live"]["n"], 1)
+            self.assertGreater(rep["trialBook"]["btTrials"], 0)
+            self.assertNotIn("px", rep["mkt"])
+            names = [n for n in os.listdir(cb.REPORT_DIR) if n.startswith("binance_trades_")]
+            self.assertEqual(len(names), 1, os.listdir(cb.REPORT_DIR))
+            with open(os.path.join(cb.REPORT_DIR, names[0]), encoding="utf-8") as f:
+                rows = [json.loads(x) for x in f if x.strip()]
+            mine = [r for r in rows if r["live"]]
+            self.assertEqual(len(mine), 1)
+            self.assertEqual(mine[0]["reason"], bb.MANUAL_CLOSE)
+            self.assertEqual(mine[0]["symbol"], sym)
+            self.assertAlmostEqual(mine[0]["pnl"], ll["pnlUsdt"], places=3)
+            self.assertNotIn("기록 건너뜀", log)
             with open(os.path.join(cb.REPORT_DIR, "report.json"), encoding="utf-8") as f:
                 stub = json.load(f)
             self.assertTrue(stub["upbitRetired"])
