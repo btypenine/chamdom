@@ -453,6 +453,13 @@
     "https://www.coindesk.com/tech/2026/12/09/live-updates-bitcoin-challenges-usd50-000-ahead-of-fed-rate-hike"
    ],
    "confirmed": false
+  },
+  {
+   "at": "2026-12-10T11:33:00+09:00",
+   "btcMove": "최근 2시간 -2.35% (24시간 +4.4%→+3.5%)",
+   "summary": "사실: 엔진 기록상 BTC 2시간 -2.35%, 국면은 아직 '상승'. 추정: 새벽 4시 FOMC 발표 뒤 반등분 되돌림 가능성. 이 시간대 원인을 특정한 기사는 찾지 못함.",
+   "sources": [],
+   "confirmed": false
   }
  ]
 }
