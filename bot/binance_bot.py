@@ -111,6 +111,15 @@ TREND_N, TREND_K, TREND_F = 100, 10, 14
 TREND_CAND = 180                  # 거래대금(24시간) 상위 이만큼만 일봉을 읽어 7일 거래대금을 셈 (하루 1번, 별도 스레드)
 TREND_COST = 2 * (FEE + SLIP)     # 새로 들어가는 종목 왕복 비용 (전 묶음에서 같은 방향으로 이어지는 종목은 0)
 TREND_HIST = 120
+# --- 거래 장부·채점 기록 (기록 전용 · 2026-12-10): 주문·규칙 판정·실주문 판단에는 전혀 안 씀 ---
+MKT_TICK_SEC = 60                 # 시장 지표(BTC 가격 + 거래 대상 평균 지수) 갱신 주기(초)
+MKT_STALE_SEC = 600               # 이보다 오래된 시장 지표는 장부에 적지 않음(빈 값)
+MKT_MIN_SYMS = 3                  # 평균 지수는 직전과 겹치는 종목이 이만큼 이상일 때만 이어 붙임
+INCOME_TICK_SEC = 600             # 수수료·펀딩비 실제 내역(읽기 전용 조회)을 밀린 날이 있을 때 확인하는 주기(초)
+INCOME_IDLE_SEC = 3600            #   밀린 날이 없으면 1시간마다
+INCOME_FAIL_SEC = 6 * 3600        #   조회가 실패하면 6시간 쉼
+INCOME_DAYS_PER_TICK = 3          # 한 번에 받아 적는 거래일 수(처음엔 지난 날을 조금씩 채움)
+INCOME_BACKFILL_DAYS = 45         # 처음 켰을 때 거슬러 올라가는 날 수
 MAX_OPEN = 10                     # 동시 모의 보유 최대
 # 확장형(wide): 대상 종목 2배 → 거래 기회 2배. 대시보드 설정 BINANCE_STYLE=wide 일 때만 (기본 swing = 기존 동작)
 # bt-lab 11-07: 보지 않은 다음 10일 — 20종목 134회 거래당 +0.206% / 40종목 284회 +0.284% (회전형 작은 익절은 -0.12~-0.20%로 탈락)
@@ -213,6 +222,16 @@ def save_state(s):
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(s, f, ensure_ascii=False, indent=1)
     os.replace(tmp, STATE_FILE)
+
+
+def ledger_append(name, row):
+    """보고서 폴더의 장부 파일(JSONL) 끝에 한 줄 추가 — 기록 전용. 보고서 폴더가 없는 PC(지인용)에서는 아무것도 안 함"""
+    if not cb.REPORT_DIR:
+        return False
+    os.makedirs(cb.REPORT_DIR, exist_ok=True)
+    with open(os.path.join(cb.REPORT_DIR, name), "a", encoding="utf-8") as f:
+        f.write(json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n")
+    return True
 
 
 # ---------------- 바이낸스 공개 시세 ----------------
@@ -724,12 +743,17 @@ class Engine:
             except Exception as e:
                 log(f"[경고] {sym} 선정 실패: {e}")
                 continue
+            self.trial_note("picks")                              # 기록 전용: 시험한 규칙 수 장부
+            self.trial_note("btTrials", 2 * cb.BT_TRIALS)
             if st:
                 rb = self.state["ruleBook"].get(st["rid"])
                 if rb and rb.get("status") == "retired":
                     continue
                 st["since"] = now
                 chosen[sym] = st
+                if st["rid"] not in self.state["ruleBook"]:
+                    self.trial_note("adopted")
+                    self.trial_note("adoptedEvo" if st.get("origin") == "evo" else "adoptedRand")
                 self.state["ruleBook"].setdefault(st["rid"], {"id": st["rid"], "symbol": sym, "side": st["side"],
                                                               "desc": st["desc"], "btEdge": st["btEdge"], "n": 0, "wins": 0,
                                                               "sumPct": 0.0, "sumSq": 0.0, "status": "testing",
@@ -746,6 +770,7 @@ class Engine:
             if sym.replace("1000", "").replace("USDT", "") in cb.PROTECTED_COINS and not self.state["positions"][sym].get("live"):
                 self.close_paper(sym, prices([sym]).get(sym, self.state["positions"][sym]["entry"]), "보호 코인 제외")
         self.state["lastSelect"] = int(time.time())
+        self.trial_note("reselects")
         save_state(self.state)
         log(f"전략 선정 완료: {len(chosen)}종목 (검증 중 유지 {kept})")
         self.push_phase("")
@@ -1842,6 +1867,7 @@ class Engine:
                 self.btcflow_mark(sym)
                 self.coinrun_mark(sym, cl)
                 self.slipsym_mark(sym)
+                self.mkt_mark(sym)                       # 기록 전용: 진입 때 시장 지표
                 continue
             if n_paper() < self.max_open:
                 self.open_paper(sym, strat, px)
@@ -1855,6 +1881,7 @@ class Engine:
                 self.coinrun_mark(sym, cl)
                 self.slipsym_mark(sym)
                 self.skip_mark(sym)
+                self.mkt_mark(sym)                       # 기록 전용: 진입 때 시장 지표
         save_state(st)
 
     # --- 실주문 ---
@@ -2113,6 +2140,7 @@ class Engine:
             f"오늘 실주문 {ll['dayTrades']}회 {ll['dayPnl']:+.2f} USDT · 이번 달 {ll['monthPnl']:+.2f} USDT"
             + (" · 하루 손실 한도 도달 → 9시까지 실주문 중지" if ll["dayPnl"] <= -self.daily_loss else "")
             + (" · 월 손실 한도 도달 → 다음 달까지 실주문 중지" if ll["monthPnl"] <= -self.month_loss else "") + rest)
+        self.ledger_trade(sym, p, exit_px, pct, usdt, reason, True)      # 기록 전용: 거래 장부
 
     def close_live(self, sym, price, reason, record=True):
         p = self.state["positions"][sym]
@@ -2713,6 +2741,7 @@ class Engine:
         del tl[:-100]
         log(f"[모의 청산] {sym} {'롱' if long_ else '숏'} {pct:+.2f}% ({usdt:+.2f} USDT, {reason}) · "
             f"누적 {lg['trades']}회 거래당 {lg['sumPct'] / lg['trades']:+.3f}%")
+        self.ledger_trade(sym, p, exit_px, pct, usdt, reason, False)     # 기록 전용: 거래 장부
 
     def rule_record(self, rid, pct, kind="paper"):
         rb = self.state["ruleBook"].get(rid)
@@ -2735,11 +2764,224 @@ class Engine:
         n, avg = rb["n"], rb["sumPct"] / rb["n"]
         if n == RULE_EVAL or n in (10, 20, 40):
             rb["status"] = "proven" if avg >= RULE_PROMOTE_MIN_AVG else ("retired" if avg <= 0 else "testing")
+            self.trial_note(f"judge{n}:{rb['status']}")              # 기록 전용: 시험한 규칙 수 장부
             log(f"[규칙 판정] {rb['symbol']} {rb['desc']} 모의 {n}회 거래당 {avg:+.2f}% → "
                 + {"proven": "통과(2단계 실주문 후보)", "retired": "퇴출", "testing": "검증 계속"}[rb["status"]])
             if rb["status"] == "retired":
                 self.state["strategies"].pop(rb["symbol"], None)
         self.refresh_pool()
+
+    # --- 거래 장부·채점 기록 (기록 전용: 주문·규칙 판정·실주문 판단에는 전혀 안 씀) ---
+    def note_skip(self, what, e):
+        """기록 기능이 실패해도 매매는 그대로 — 같은 안내는 1시간에 한 번만 남김"""
+        try:
+            seen = self.__dict__.setdefault("_note_at", {})
+            if time.time() - seen.get(what, 0) >= 3600:
+                seen[what] = time.time()
+                log(f"[안내] {what} 기록 건너뜀(매매엔 영향 없음): {str(e)[:120]}")
+        except Exception:
+            pass
+
+    def trial_note(self, key, n=1):
+        """시험한 규칙 수 장부: 백테스트로 따져 본 후보 수·채택 수·판정 결과를 누적.
+        많이 시험할수록 우연히 좋아 보이는 규칙이 늘어나므로, 통과 기준을 볼 때 이 숫자를 함께 봄"""
+        try:
+            tb = self.state.setdefault("trialBook", {"since": int(time.time() * 1000)})
+            tb[key] = tb.get(key, 0) + n
+        except Exception:
+            pass
+
+    @staticmethod
+    def score_zero():
+        return {"n": 0, "wins": 0, "pnl": 0.0, "nMkt": 0, "pnlMkt": 0.0, "mktBtc": 0.0, "mktIdx": 0.0, "fee": 0.0, "fund": 0.0}
+
+    def score_book(self):
+        sc = self.state.setdefault("score", {})
+        sc.setdefault("since", int(time.time() * 1000))
+        sc.setdefault("day", cb.today_key())
+        for part in ("total", "today"):
+            d = sc.setdefault(part, {})
+            for kind in ("live", "paper"):
+                z = self.score_zero()
+                z.update(d.get(kind) or {})
+                d[kind] = z
+        return sc
+
+    def mkt_now(self):
+        """(BTC 가격, 거래 대상 평균 지수) — 최근 값이 없거나 오래됐으면 (None, None)"""
+        m = self.state.get("mkt") or {}
+        if not m.get("at") or time.time() * 1000 - m["at"] > MKT_STALE_SEC * 1000:
+            return None, None
+        return m.get("btc"), m.get("idx")
+
+    def mkt_tick(self):
+        """1분마다 BTC 가격과 '거래 대상 평균 지수'를 갱신. 평균 지수 = 지금 거래 대상 종목들의 직전 대비 평균 등락을
+        이어 붙인 값(시작 100). 거래 한 건의 손익에서 '시장이 움직인 몫'을 떼어 보려고 진입·청산 때 이 값을 장부에 적음"""
+        now = time.time()
+        if now - getattr(self, "_mkt_at", 0) < MKT_TICK_SEC:
+            return
+        self._mkt_at = now
+        px = {}
+        for d in get("/fapi/v1/ticker/price"):
+            try:
+                px[d["symbol"]] = float(d["price"])
+            except (KeyError, TypeError, ValueError):
+                continue
+        m = self.state.setdefault("mkt", {"idx": 100.0, "btc": None, "at": 0, "px": {}})
+        uni = [s for s in self.state.get("strategies", {}) if px.get(s)]
+        prev = m.get("px") or {}
+        rets = [px[s] / prev[s] - 1 for s in uni if prev.get(s)]
+        if len(rets) >= MKT_MIN_SYMS:
+            m["idx"] = round(float(m.get("idx") or 100.0) * (1 + sum(rets) / len(rets)), 6)
+        m["px"] = {s: px[s] for s in uni}
+        m["n"] = len(rets)
+        if px.get("BTCUSDT"):
+            m["btc"] = px["BTCUSDT"]
+        m["at"] = int(now * 1000)
+        sc = self.score_book()
+        if sc.get("btc0") is None and m.get("btc"):
+            sc["btc0"], sc["idx0"] = m["btc"], m["idx"]
+        nl = sum(1 for p in self.state["positions"].values() if p.get("live") and p["side"] == "long")
+        ns = sum(1 for p in self.state["positions"].values() if p.get("live") and p["side"] == "short")
+        net = sum((1 if p["side"] == "long" else -1) * float(p.get("usdt") or 0)
+                  for p in self.state["positions"].values() if p.get("live"))
+        sc["peakSame"] = max(sc.get("peakSame", 0), nl, ns)
+        if abs(net) > abs(sc.get("peakNet", 0.0)):
+            sc["peakNet"] = round(net, 2)
+        self.day_roll()
+
+    def mkt_mark(self, sym):
+        """진입 때의 BTC 가격·평균 지수를 포지션에 적어 둠"""
+        try:
+            p = self.state["positions"].get(sym)
+            if p is None or "mktIn" in p:
+                return
+            p["btcIn"], p["mktIn"] = self.mkt_now()
+        except Exception as e:
+            self.note_skip("시장 지표 표시", e)
+
+    def day_roll(self):
+        """거래일(09시 기준)이 바뀌면 지난 하루를 하루 장부(binance_days_연도.jsonl)에 한 줄로 적고 오늘 칸을 비움"""
+        sc = self.score_book()
+        today = cb.today_key()
+        if sc["day"] == today:
+            return
+        btc, idx = self.mkt_now()
+        ex = getattr(self, "_exsnap", None) or {}
+        eq = round((ex.get("balance") or 0) + (ex.get("upnl") or 0), 3) if ex.get("balance") is not None else None
+        sk = self.state.get("liveSkip") or {}
+        chg = lambda a, b: round((b / a - 1) * 100, 3) if a and b else None
+        row = {"v": 1, "day": sc["day"], "live": sc["today"]["live"], "paper": sc["today"]["paper"],
+               "btc0": sc.get("btc0"), "btc1": btc, "btcChgPct": chg(sc.get("btc0"), btc),
+               "idx0": sc.get("idx0"), "idx1": idx, "idxChgPct": chg(sc.get("idx0"), idx),
+               "equity": eq, "peakSame": sc.get("peakSame", 0), "peakNet": sc.get("peakNet", 0.0),
+               "skip": sk.get("counts") if sk.get("day") == sc["day"] else {},
+               "trial": {k: v for k, v in (self.state.get("trialBook") or {}).items()},
+               "liveTotal": {"trades": self.state["liveLedger"].get("trades"), "pnlUsdt": self.state["liveLedger"].get("pnlUsdt")},
+               "at": int(time.time() * 1000)}
+        ledger_append(f"binance_days_{sc['day'][:4]}.jsonl", row)
+        sc["day"] = today
+        sc["today"] = {"live": self.score_zero(), "paper": self.score_zero()}
+        sc["btc0"], sc["idx0"] = btc, idx
+        sc["peakSame"], sc["peakNet"] = 0, 0.0
+
+    def ledger_trade(self, sym, p, exit_px, pct, usdt, reason, live):
+        """청산된 거래 한 건을 거래 장부(binance_trades_연-월.jsonl)에 한 줄로 적고, 시장 몫을 뺀 손익을 누적.
+        시장 몫 = 방향(롱 +1, 숏 -1) × 금액 × 보유 구간의 시장 수익률(BTC 기준·평균 지수 기준 둘 다)"""
+        try:
+            now_ms = int(time.time() * 1000)
+            d = 1 if p["side"] == "long" else -1
+            size = float(p.get("usdt") or 0)
+            btc1, idx1 = self.mkt_now()
+            share = lambda a, b: round(d * size * (b / a - 1), 4) if a and b else None
+            mb, mi = share(p.get("btcIn"), btc1), share(p.get("mktIn"), idx1)
+            fee = round(2 * FEE * size, 4)
+            fund = round(size * float(p.get("fundPct") or 0.0) / 100, 4)
+            rb = self.state["ruleBook"].get(p.get("rid")) or {}
+            kst = lambda ms: datetime.fromtimestamp(ms / 1000, KST).strftime("%Y-%m-%d %H:%M:%S")
+            row = {"v": 1, "id": f"{sym}-{p.get('at')}", "live": bool(live), "symbol": sym, "side": p["side"],
+                   "day": cb.today_key(), "openAt": p.get("at"), "closeAt": now_ms,
+                   "openKst": kst(p["at"]) if p.get("at") else None, "closeKst": kst(now_ms),
+                   "usdt": round(size, 4), "qty": p.get("qty"), "entry": p.get("entry"), "exit": exit_px,
+                   "pct": round(pct, 4), "pnl": round(usdt, 4), "fee": fee, "fundPct": round(float(p.get("fundPct") or 0.0), 4),
+                   "fund": fund, "reason": reason, "rid": p.get("rid"), "desc": p.get("desc"), "p": p.get("p"),
+                   "ruleStatus": rb.get("status"), "ruleN": rb.get("n"), "origin": rb.get("origin"), "gen": rb.get("gen"),
+                   "regime": p.get("regime"), "regimeOut": getattr(self, "_regime", None), "skipWhy": p.get("skipWhy"),
+                   "sigPx": p.get("sigPx"), "exitSigPx": p.get("exitSigPx"), "stopPx": p.get("stopPx"),
+                   "maxFav": round(float(p.get("maxFav") or 0.0), 3),
+                   "heldMin": round((now_ms - p["at"]) / 60000) if p.get("at") else None,
+                   "btcIn": p.get("btcIn"), "btcOut": btc1, "mktIn": p.get("mktIn"), "mktOut": idx1,
+                   "mktBtc": mb, "mktIdx": mi}
+            sc = self.score_book()
+            for part in ("total", "today"):
+                z = sc[part]["live" if live else "paper"]
+                z["n"] += 1
+                z["wins"] += 1 if pct > 0 else 0
+                z["pnl"] = round(z["pnl"] + usdt, 4)
+                z["fee"] = round(z["fee"] + fee, 4)
+                z["fund"] = round(z["fund"] + fund, 4)
+                if mb is not None and mi is not None:
+                    z["nMkt"] += 1
+                    z["pnlMkt"] = round(z["pnlMkt"] + usdt, 4)
+                    z["mktBtc"] = round(z["mktBtc"] + mb, 4)
+                    z["mktIdx"] = round(z["mktIdx"] + mi, 4)
+            ledger_append(f"binance_trades_{datetime.fromtimestamp(now_ms / 1000, KST).strftime('%Y-%m')}.jsonl", row)
+        except Exception as e:
+            self.note_skip("거래 장부", e)
+
+    def income_day(self, day):
+        """거래일 하루(09시~다음 날 09시) 동안 바이낸스가 실제로 매긴 내역을 종류별로 합침 (읽기 전용 조회)"""
+        start = int(datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=KST).timestamp() * 1000) + 9 * 3600 * 1000
+        end = start + 86400 * 1000 - 1
+        sums, seen, cur, full = {}, set(), start, False
+        for _ in range(10):
+            rows = self.live.call("GET", "/fapi/v1/income", {"startTime": cur, "endTime": end, "limit": 1000})
+            if not isinstance(rows, list):
+                break
+            for r in rows:
+                k = (r.get("tranId"), r.get("incomeType"), r.get("symbol"), r.get("income"), r.get("time"))
+                if k in seen:
+                    continue
+                seen.add(k)
+                name = str(r.get("incomeType") or "OTHER")
+                if (r.get("asset") or "USDT") != "USDT":
+                    name += ":" + str(r.get("asset"))
+                sums[name] = sums.get(name, 0.0) + float(r.get("income") or 0)
+            if len(rows) < 1000:
+                break
+            nxt = max(int(r.get("time") or 0) for r in rows)
+            if nxt <= cur:
+                full = True                                   # 같은 시각에 1000건이 넘음 — 더 못 넘김(합계가 모자랄 수 있음)
+                break
+            cur = nxt
+        else:
+            full = True
+        return {"v": 1, "day": day, "rows": len(seen), "sum": {k: round(v, 6) for k, v in sorted(sums.items())},
+                "partial": full, "at": int(time.time() * 1000)}
+
+    def income_tick(self):
+        """끝난 거래일마다 실제 실현손익·수수료·펀딩비·입출금 합계를 받아 수입 장부(binance_income_연도.jsonl)에 적음.
+        엔진 장부의 손익(수수료는 계산값, 펀딩비는 넣지 않음)과 실제 자산 변화가 얼마나 다른지 맞춰 보는 용도"""
+        if not self.live or not cb.REPORT_DIR:
+            return
+        now = time.time()
+        if now < getattr(self, "_income_next", 0):
+            return
+        self._income_next = now + INCOME_FAIL_SEC             # 아래에서 실패하면 이만큼 쉼
+        inc = self.state.setdefault("income", {})
+        today = datetime.strptime(cb.today_key(), "%Y-%m-%d")
+        day = (datetime.strptime(inc["lastDay"], "%Y-%m-%d") + timedelta(days=1)) if inc.get("lastDay") \
+            else today - timedelta(days=INCOME_BACKFILL_DAYS)
+        done = 0
+        while day < today and done < INCOME_DAYS_PER_TICK:
+            key = day.strftime("%Y-%m-%d")
+            ledger_append(f"binance_income_{key[:4]}.jsonl", self.income_day(key))
+            inc["lastDay"] = key
+            done += 1
+            day += timedelta(days=1)
+        self._income_next = now + (INCOME_TICK_SEC if day < today else INCOME_IDLE_SEC)
+        if done:
+            save_state(self.state)
 
     # --- 대시보드·보고서 ---
     def stop_risk(self, px):
@@ -3105,6 +3347,9 @@ class Engine:
                 rep["ruleBook"] = list(self.state["ruleBook"].values())[-80:]
                 rep["savedAt"] = datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S")
                 rep["aiDecisions"] = self.state.get("aiDecisions") or {}        # 화면용은 최근 40건, 보고서에는 전부
+                rep["score"] = self.state.get("score") or {}                    # 기록 전용: 시장 몫을 뺀 손익 누적(보고서에만)
+                rep["trialBook"] = self.state.get("trialBook") or {}            # 기록 전용: 시험한 규칙 수
+                rep["mkt"] = {k: v for k, v in (self.state.get("mkt") or {}).items() if k != "px"}
                 tmp = os.path.join(cb.REPORT_DIR, "binance_report.json.tmp")
                 with open(tmp, "w", encoding="utf-8") as f:
                     json.dump(rep, f, ensure_ascii=False, indent=1)
@@ -3183,6 +3428,14 @@ class Engine:
                     self.funding_track()                 # 관찰 전용 (실패해도 매매 영향 없음)
                 except Exception as e:
                     log(f"[안내] 펀딩비 기록 건너뜀: {type(e).__name__}: {str(e)[:80]}")
+                try:
+                    self.mkt_tick()                      # 기록 전용: 시장 지표·하루 장부 (실패해도 매매 영향 없음)
+                except Exception as e:
+                    self.note_skip("시장 지표", e)
+                try:
+                    self.income_tick()                   # 기록 전용: 수수료·펀딩비 실제 내역, 읽기 전용 조회 (실패해도 매매 영향 없음)
+                except Exception as e:
+                    self.note_skip("수수료·펀딩비 내역", e)
                 try:
                     self.trend_tick()                    # 추세 묶음 모의 — 설정을 켰을 때만, 주문 없음 (실패해도 매매 영향 없음)
                 except Exception as e:
