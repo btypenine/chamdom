@@ -356,18 +356,29 @@ def trend_select():
     return [s for s in longs if marks.get(s)], [s for s in shorts if marks.get(s)], marks
 
 
+CLOCK_RESYNC_SEC = 600                                       # 서버 시각 차이를 10분마다 다시 잼
+
+
 class Live:
     def __init__(self, key, secret):
         self.key, self.secret = key, secret
         self.offset = 0
+        self.synced_at = 0.0
         self.filters = {}
         self.prepared = set()
 
     def sync(self):
         d = get("/fapi/v1/time")
         self.offset = d["serverTime"] - int(time.time() * 1000)
+        self.synced_at = time.time()
 
-    def call(self, method, path, params=None):
+    def call(self, method, path, params=None, _retry=True):
+        # PC 시계는 조금씩 어긋나므로 서버 시각과의 차이를 주기적으로 다시 잼 (시작할 때 한 번만 재서 12-10 18:40부터 -1021 거절이 이어졌음)
+        if time.time() - self.synced_at > CLOCK_RESYNC_SEC:
+            try:
+                self.sync()
+            except Exception:
+                pass                                         # 시각 조회가 잠깐 안 되면 직전 값으로 계속
         p = dict(params or {})
         p["timestamp"] = int(time.time() * 1000) + self.offset
         p["recvWindow"] = 5000
@@ -379,6 +390,16 @@ class Live:
         except ValueError:
             data = {"msg": r.text[:200]}
         if r.status_code != 200:
+            if data.get("code") == -1021 and _retry:
+                # 시각 어긋남 거절은 거래소가 요청을 처리하기 전에 막은 것이라(주문이 들어가지 않음) 시각을 다시 재고 한 번만 다시 보냄
+                old = self.offset
+                try:
+                    self.sync()
+                except Exception:
+                    pass
+                else:
+                    log(f"[안내] PC 시계가 바이낸스 서버와 어긋나 다시 맞춤 ({old:+d}ms → {self.offset:+d}ms) · {path} 다시 보냄")
+                    return self.call(method, path, params, _retry=False)
             raise RuntimeError(f"바이낸스 {path} 실패 {r.status_code} 코드 {data.get('code')}: {data.get('msg')}")
         return data
 
