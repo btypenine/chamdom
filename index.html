@@ -133,6 +133,18 @@ button:disabled { opacity: .45; cursor: default; }
 .tagw.warn { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
 .tagw.stop { background: color-mix(in srgb, var(--stop) 16%, transparent); color: var(--stop); }
 .meter { display: grid; gap: 4px; }
+/* BTC 흐름: 시세·거래량·공포탐욕 지수·경제 일정 (2026-12-13 대표님 요청) */
+.mk { display: grid; gap: 6px; }
+.mk-top { display: flex; align-items: baseline; gap: 6px 10px; flex-wrap: wrap; }
+.mk-top .px { font-size: 18px; font-weight: 800; white-space: nowrap; }
+.mk-top .chg { font-size: 13.5px; font-weight: 700; white-space: nowrap; }
+.mk-top .fng { margin-left: auto; font-size: 12.5px; white-space: nowrap; }
+.mk-top .fng b { font-weight: 750; }
+.seg.seg3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.mk-chart { position: relative; }
+.mk-chart svg { width: 100%; height: 132px; display: block; }
+.mk-chart .lab { position: absolute; right: 2px; font-size: 11px; color: var(--muted); background: color-mix(in srgb, var(--surface) 80%, transparent); padding: 0 3px; border-radius: 4px; line-height: 1.3; white-space: nowrap; }
+.mk-chart .lab.hi { top: 0; } .mk-chart .lab.lo { top: 72px; } .mk-chart .lab.vol { bottom: 0; }
 .meter .row { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; flex-wrap: wrap; }
 .meter .row span:last-child { color: var(--muted); text-align: right; }
 .bar { position: relative; height: 10px; border-radius: 5px; background: var(--chip); overflow: hidden; display: flex; }
@@ -309,6 +321,12 @@ dialog.sheet::backdrop { background: rgb(5 12 20 / .55); }
       <div class="col">
         <section class="card tilt" id="tiltCard">
           <div class="head-row"><h2>기울기</h2><span class="sub" id="tiltSub">실보유가 쏠린 방향과 시장</span></div>
+          <div class="mk" id="mkBox">
+            <div class="mk-top"><b>BTC</b><span class="px num" id="mkPx">-</span><span class="chg num" id="mkChg"></span><span class="tagw" id="mkReg" hidden></span><span class="fng" id="mkFng"></span></div>
+            <div class="seg seg3" id="mkSeg" role="group" aria-label="BTC 차트 기간"><button type="button" data-mk="1">1일</button><button type="button" data-mk="7">1주</button><button type="button" data-mk="30">1달</button></div>
+            <div class="mk-chart"><svg id="mkSvg" viewBox="0 0 300 120" preserveAspectRatio="none" role="img" aria-label="BTC 시세와 거래량"></svg><span class="lab hi num" id="mkHi"></span><span class="lab lo num" id="mkLo"></span><span class="lab vol" id="mkVolL">거래량</span></div>
+            <div class="sub" id="mkTxt">BTC 시세 불러오는 중</div>
+          </div>
           <div id="tiltSvg"></div>
           <div class="verdict"><span class="tagw" id="tiltTag">-</span><span id="tiltText"></span></div>
           <div class="meter" id="dayMeter">
@@ -588,6 +606,7 @@ function render() {
   setNum($("dMonth"), ll.monthPnl || 0, isLive ? sg(ll.monthPnl ?? ll.pnlUsdt ?? 0) : "-");
   renderNotes(b, st);
   renderTilt(b, live);
+  if (!mkK[mkP]) loadMk(true); else drawMk();
   renderActs(b, st, live);
   renderPositions(b, live);
   renderPerf(b);
@@ -652,11 +671,9 @@ function renderTilt(b, live) {
   const ang = total > 0 ? Math.max(-9, Math.min(9, -net / total * 9)) : 0;      // 숏이 무거우면 오른쪽이 내려감
   const w = (u) => total > 0 ? 14 + 30 * Math.sqrt(u / total) : 14;
   const wl = w(e.long), ws = w(e.short);
-  const mk = reg ? `BTC 24시간 ${chg != null ? pct(chg, 1) : ""} ${reg}` : "시장 방향 확인 중";
-  const arrow = reg === "상승" ? "M160 30 l-9 12 h6 v10 h6 v-10 h6z" : reg === "하락" ? "M160 52 l-9 -12 h6 v-10 h6 v10 h6z" : "M148 38 h24 v6 h-24z";
-  const mkColor = reg === "상승" ? "var(--up)" : reg === "하락" ? "var(--down)" : "var(--muted)";
-  $("tiltSvg").innerHTML = `<svg viewBox="0 0 320 142" role="img" aria-label="롱 ${e.long.toFixed(0)} USDT, 숏 ${e.short.toFixed(0)} USDT">
-    <path d="${arrow}" fill="${mkColor}"/><text x="160" y="20" text-anchor="middle" font-size="12.5" font-weight="650" fill="${mkColor}">${mk}</text>
+  // 시장 방향 화살표는 위 'BTC 흐름' 차트로 옮김(엔진이 본 국면은 차트 머리에 표시)
+  $("mkReg").hidden = !reg; $("mkReg").textContent = reg ? `엔진 판단 ${reg}` : "";
+  $("tiltSvg").innerHTML = `<svg viewBox="0 30 320 112" role="img" aria-label="롱 ${e.long.toFixed(0)} USDT, 숏 ${e.short.toFixed(0)} USDT">
     <g class="beam" style="transform: rotate(${ang.toFixed(2)}deg)">
       <rect x="${(52 - wl / 2).toFixed(1)}" y="${(92 - wl).toFixed(1)}" width="${wl.toFixed(1)}" height="${wl.toFixed(1)}" rx="5" fill="var(--up)" opacity="${e.long ? 1 : .22}"/>
       <rect x="${(268 - ws / 2).toFixed(1)}" y="${(92 - ws).toFixed(1)}" width="${ws.toFixed(1)}" height="${ws.toFixed(1)}" rx="5" fill="var(--down)" opacity="${e.short ? 1 : .22}"/>
@@ -697,6 +714,75 @@ function renderTilt(b, live) {
   $("capTxt").textContent = cap ? `같은 방향 실보유는 ${cap}건까지만 (설정)` : "같은 방향 제한이 꺼져 있어 한쪽으로 계속 쌓일 수 있음. 설정의 '같은 방향 실보유 최대'를 3으로 두면 125일 검증에서 최대 낙폭이 절반이었음.";
   $("guardTxt").textContent = on ? `거래소 보호 손절 ${g.armed ?? 0}/${g.liveOpen ?? 0}건 걸림 · 연속 손실 ${g.streak ?? 0}/${g.streakMax ?? 3} · 1회 금액 ${(g.sizeRange || [])[0] ?? "-"}~${(g.sizeRange || [])[1] ?? "-"} USDT` : "";
 }
+
+/* BTC 흐름: 바이낸스 공개 시세(로그인·키 없음) + 공포·탐욕 지수(alternative.me) + 경제 일정(bot/events.json)
+   엔진과 무관하게 브라우저가 직접 읽음. 못 읽으면 문구만 바꾸고 다른 화면은 그대로 둠 */
+const MK_IV = { "1": ["15m", 96], "7": ["1h", 168], "30": ["4h", 180] };
+const FNG_KO = { "Extreme Fear": "극단적 공포", "Fear": "공포", "Neutral": "중립", "Greed": "탐욕", "Extreme Greed": "극단적 탐욕" };
+let mkP = "7"; try { mkP = localStorage.getItem("bnMkP") || "7"; } catch (e) {}
+if (!MK_IV[mkP]) mkP = "7";
+let mkK = {}, mkT = null, mkF = null, mkEv = null, mkAt = {}, mkTried = false;
+document.querySelectorAll("#mkSeg [data-mk]").forEach((bt) => bt.addEventListener("click", () => { mkP = bt.dataset.mk; try { localStorage.setItem("bnMkP", mkP); } catch (e) {} drawMk(); loadMk(); }));
+async function getJson(urls) {
+  for (const u of urls) { try { const r = await fetch(u, { cache: "no-store" }); if (r.ok) return await r.json(); } catch (e) {} }
+  return null;
+}
+async function loadMk(force) {
+  if ($("cols").hidden && !force) return;
+  const [iv, n] = MK_IV[mkP], now = Date.now();
+  const q = `symbol=BTCUSDT&interval=${iv}&limit=${n}`;
+  const jobs = [];
+  if (!mkAt[mkP] || now - mkAt[mkP] > 110e3) jobs.push(getJson([`https://fapi.binance.com/fapi/v1/klines?${q}`, `https://api.binance.com/api/v3/klines?${q}`]).then((k) => { if (Array.isArray(k) && k.length) { mkK[mkP] = k; mkAt[mkP] = now; } }));
+  if (!mkAt.t || now - mkAt.t > 110e3) jobs.push(getJson(["https://fapi.binance.com/fapi/v1/ticker/24hr?symbol=BTCUSDT", "https://api.binance.com/api/v3/ticker/24hr?symbol=BTCUSDT"]).then((t) => { if (t && t.lastPrice) { mkT = t; mkAt.t = now; } }));
+  if (!mkAt.f || now - mkAt.f > 30 * 60e3) jobs.push(getJson(["https://api.alternative.me/fng/?limit=31"]).then((f) => { if (f && Array.isArray(f.data) && f.data.length) { mkF = f.data; mkAt.f = now; } }));
+  if (!mkEv) jobs.push(getJson(["bot/events.json?t=" + now]).then((e) => { const a = Array.isArray(e) ? e : (e && e.events) || []; mkEv = a.filter((x) => x && x.at); }));
+  await Promise.all(jobs);
+  mkTried = true;
+  drawMk();
+}
+const bigU = (v) => v >= 1e8 ? `${(v / 1e8).toFixed(v >= 1e10 ? 0 : 1)}억` : v >= 1e4 ? `${(v / 1e4).toFixed(0)}만` : v.toFixed(0);
+function drawMk() {
+  document.querySelectorAll("#mkSeg [data-mk]").forEach((bt) => bt.setAttribute("aria-pressed", String(bt.dataset.mk === mkP)));
+  const k = mkK[mkP], svg = $("mkSvg"), txt = $("mkTxt");
+  if (mkT) {
+    const c = Number(mkT.priceChangePercent);
+    $("mkPx").textContent = Number(mkT.lastPrice).toLocaleString("en-US", { maximumFractionDigits: 0 });
+    $("mkChg").textContent = `24시간 ${c >= 0 ? "+" : ""}${c.toFixed(2)}%`; $("mkChg").className = "chg num " + (c >= 0 ? "up" : "down");
+  }
+  if (mkF) {
+    const v = Number(mkF[0].value), y = mkF[1] ? Number(mkF[1].value) : null, d = y == null ? "" : v - y;
+    $("mkFng").innerHTML = `공포·탐욕 <b class="num">${v}</b> ${FNG_KO[mkF[0].value_classification] || escapeHtml(mkF[0].value_classification || "")}${d ? ` <span class="num">(${d > 0 ? "+" : ""}${d})</span>` : ""}`;
+    $("mkFng").title = "alternative.me 공포·탐욕 지수(0=극단적 공포, 100=극단적 탐욕): 변동성·거래량·소셜 미디어·검색량 등을 하루 한 번 모아 냄";
+  }
+  if (!k) { svg.innerHTML = ""; $("mkHi").textContent = $("mkLo").textContent = ""; txt.textContent = !mkTried ? "BTC 시세 불러오는 중" : "BTC 시세를 불러오지 못함 · 2분 뒤 다시 시도"; return; }
+  const t0 = k[0][0], t1 = k[k.length - 1][6] || k[k.length - 1][0], W = 300;
+  const X = (t) => ((t - t0) / ((t1 - t0) || 1) * W);
+  const cl = k.map((r) => Number(r[4])), hiV = Math.max(...k.map((r) => Number(r[2]))), loV = Math.min(...k.map((r) => Number(r[3])));
+  const rg = (hiV - loV) || 1, Y = (v) => 4 + (hiV - v) / rg * 76;                 // 가격 칸 4~80
+  const vols = k.map((r) => Number(r[7])), vMax = Math.max(...vols) || 1;            // 거래대금(USDT)
+  const up = cl[cl.length - 1] >= Number(k[0][1]), col = up ? "var(--up)" : "var(--down)";
+  const bw = Math.max(0.6, W / k.length - 0.5);
+  let bars = "";
+  k.forEach((r, i) => { const h = vols[i] / vMax * 30; bars += `<rect x="${(X(r[0])).toFixed(1)}" y="${(118 - h).toFixed(1)}" width="${bw.toFixed(2)}" height="${h.toFixed(1)}" fill="var(${Number(r[4]) >= Number(r[1]) ? "--up" : "--down"})" opacity=".45"/>`; });
+  const pts = k.map((r, i) => `${X(r[0] + (r[6] - r[0]) / 2).toFixed(1)},${Y(cl[i]).toFixed(1)}`);
+  let evs = "", evN = [];
+  for (const e of mkEv || []) { const t = Date.parse(e.at); if (t >= t0 && t <= t1) { evs += `<line x1="${X(t).toFixed(1)}" x2="${X(t).toFixed(1)}" y1="0" y2="118" stroke="var(--warn)" stroke-width="1.2" stroke-dasharray="3 3" vector-effect="non-scaling-stroke"/>`; evN.push(`${new Date(t).getMonth() + 1}/${new Date(t).getDate()} ${e.kind === "fomc" ? "FOMC" : e.kind === "cpi" ? "CPI" : escapeHtml(e.name || "")}`); } }
+  svg.innerHTML = `<line x1="0" x2="${W}" y1="84" y2="84" stroke="var(--line)" stroke-width="1" vector-effect="non-scaling-stroke"/>${bars}${evs}` +
+    `<polygon points="0,80 ${pts.join(" ")} ${W},80" fill="${col}" opacity=".08"/>` +
+    `<polyline points="${pts.join(" ")}" fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`;
+  const fmt = (v) => Number(v).toLocaleString("en-US", { maximumFractionDigits: 0 });
+  $("mkHi").textContent = "고 " + fmt(hiV); $("mkLo").textContent = "저 " + fmt(loV);
+  const name = { "1": "1일(15분봉)", "7": "1주(1시간봉)", "30": "1달(4시간봉)" }[mkP];
+  const chgP = (cl[cl.length - 1] / Number(k[0][1]) - 1) * 100;
+  const per = (t1 - t0) / 864e5, vAll = vols.reduce((a, v) => a + v, 0), v24 = mkT ? Number(mkT.quoteVolume) : 0;
+  const vr = per > 1.5 && v24 ? v24 / (vAll / per) : 0;
+  const parts = [`${name} ${chgP >= 0 ? "+" : ""}${chgP.toFixed(2)}%`];
+  if (v24) parts.push(`24시간 거래대금 ${bigU(v24)} USDT${vr ? ` (이 기간 하루 평균의 ${vr.toFixed(1)}배)` : ""}`);
+  if (mkF && mkP !== "1") { const m = mkF.slice(0, Math.min(mkF.length, Number(mkP))).map((x) => Number(x.value)); parts.push(`공포·탐욕 ${mkP}일 평균 ${Math.round(m.reduce((a, v) => a + v, 0) / m.length)}`); }
+  if (evN.length) parts.push(`점선 = 경제 일정(${evN.join(", ")})`);
+  txt.textContent = parts.join(" · ");
+}
+loadMk(); setInterval(loadMk, 2 * 60 * 1000);
 
 /* 대응 버튼 */
 function renderActs(b, st, live) {
