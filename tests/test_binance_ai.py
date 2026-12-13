@@ -1,0 +1,327 @@
+"""바이낸스 엔진 'AI 판단 거래' 오프라인 시험 (설정 BINANCE_AI_MODE=on 일 때만 도는 기능)
+
+- 네트워크 없음: 가짜 거래소·가짜 AI 응답으로 실제 엔진 코드(bot/binance_bot.py)의 AI 함수만 시험
+- 확인: 기본 꺼짐이면 아무것도 안 함 / 키가 없으면 시작 안 함 / AI 판단대로 진입·정리 / 잘못된 판단은 실행 안 함 /
+        가용 증거금 초과는 줄임 / 진입마다 바깥 손절 / 24시간 낙폭 차단은 2번 연속일 때만·전부 정리·멈춤 / 재개 뒤 다시 잼
+- 실행: python -m unittest tests/test_binance_ai.py -v   (저장소 최상위에서)
+"""
+import json
+import os
+import sys
+import tempfile
+import types
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "bot"))
+import binance_bot as bb  # noqa: E402
+import chamdom_bot as cb  # noqa: E402
+
+E = bb.Engine
+NAMES = ["ai_on", "ai_warn", "ai_equity", "ai_guard", "ai_snapshot", "ai_prompt", "ai_call", "ai_open", "ai_apply", "ai_tick",
+         "ai_note_close", "ai_view", "live_on", "live_ok", "live_skip", "arm_stop", "close_live"]
+PX = {"AAAUSDT": 10.0, "BBBUSDT": 20.0, "BTCUSDT": 50000.0, "ETHUSDT": 2500.0}
+
+
+class Clock:
+    def __init__(self, t):
+        self.t = t
+
+    def time(self):
+        return self.t
+
+    def sleep(self, s):
+        self.t += s
+
+    def __getattr__(self, name):
+        import time as real
+        return getattr(real, name)
+
+
+class FakeLive:
+    """가짜 실계좌: 시장가는 그 가격에 전량 체결, 보호 손절은 기록만"""
+    def __init__(self):
+        self.filters = {"x": 1}
+        self.orders, self.stops, self.cancels = [], [], []
+        self.fail_stop = False
+
+    def qty_for(self, sym, usdt, px):
+        q = int(usdt / px * 1000) / 1000
+        return (q, 0) if q * px >= 5 else (0, 5)
+
+    def prepare(self, sym):
+        pass
+
+    def market(self, sym, side, qty, reduce=False):
+        self.orders.append((sym, side, qty, reduce))
+        return PX[sym], qty
+
+    def round_price(self, sym, px, up=False):
+        return round(px, 6)
+
+    def stop_order(self, sym, side, trig):
+        if self.fail_stop:
+            raise RuntimeError("stop rejected")
+        self.stops.append((sym, side, trig))
+        return len(self.stops)
+
+    def cancel_stops(self, sym):
+        self.cancels.append(sym)
+
+
+class Resp:
+    def __init__(self, data, status=200):
+        self._d, self.status_code, self.text = data, status, json.dumps(data, ensure_ascii=False)[:200]
+
+    def json(self):
+        return self._d
+
+
+def engine(state, key="k", live_new=True):
+    o = types.SimpleNamespace(state=state, live=FakeLive(), live_new=live_new, cfg={"ANTHROPIC_API_KEY": key})
+    for n in NAMES:
+        setattr(o, n, types.MethodType(getattr(E, n), o))
+    o.booked = []
+
+    def book_live(sym, p, exit_px, reason, record=True):
+        o.state["positions"].pop(sym, None)
+        o.booked.append((sym, reason, record))
+        if p.get("ai"):
+            o.ai_note_close(sym, p, -1.0, -0.5, reason)
+    o.book_live = book_live
+    o.closed_paper = []
+    o.close_paper = lambda sym, px, why: (o.state["positions"].pop(sym, None), o.closed_paper.append((sym, why)))
+    o.mkt_mark = lambda sym: None
+    o.check_exchange = lambda force=False: None
+    return o
+
+
+def base_state():
+    return {"positions": {}, "strategies": {"AAAUSDT": {}, "BBBUSDT": {}}, "ruleBook": {},
+            "guard": {"streak": 0, "restUntil": 0, "blockUntil": 0}, "liveSkip": {}}
+
+
+class AiTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.keep = (cb.REPORT_DIR, bb.get, bb.time, bb.save_state, bb.LOG_FILE, bb.requests, bb.prices,
+                     bb.AI_MODE, bb.AI_EVERY_MIN, bb.AI_GUARD_PCT, bb.AI_STOP_PCT)
+        cb.REPORT_DIR = os.path.join(self.tmp.name, "report")
+        bb.LOG_FILE = os.path.join(self.tmp.name, "binance.log")
+        bb.save_state = lambda s: None
+        self.clock = Clock(1_800_000_000.0)
+        bb.time = self.clock
+        bb.AI_MODE, bb.AI_EVERY_MIN, bb.AI_GUARD_PCT, bb.AI_STOP_PCT = True, 60.0, 5.0, 10.0
+        self.answer = {"view": "관망", "actions": [], "notes": "메모"}
+        self.posts = []
+
+        def fake_get(path, params=None):
+            if path == "/fapi/v1/premiumIndex":
+                return [{"symbol": s, "lastFundingRate": "0.0001"} for s in PX]
+            if path == "/fapi/v1/klines":
+                p = PX[params["symbol"]]
+                return [[i, str(p), str(p * 1.01), str(p * 0.99), str(p), "1", i + 1, "1000"] for i in range(169)]
+            return [{"symbol": s, "price": str(p)} for s, p in PX.items()]
+        bb.get = fake_get
+        bb.prices = lambda syms: {s: PX[s] for s in syms if s in PX}
+        test = self
+
+        class FakeRequests:
+            @staticmethod
+            def post(url, timeout=None, headers=None, json=None):
+                test.posts.append({"url": url, "headers": headers, "json": json})
+                return Resp({"content": [{"type": "text", "text": "판단:\n" + __import__("json").dumps(test.answer, ensure_ascii=False)}],
+                             "usage": {"input_tokens": 1000, "output_tokens": 200}})
+        bb.requests = FakeRequests
+
+    def tearDown(self):
+        (cb.REPORT_DIR, bb.get, bb.time, bb.save_state, bb.LOG_FILE, bb.requests, bb.prices,
+         bb.AI_MODE, bb.AI_EVERY_MIN, bb.AI_GUARD_PCT, bb.AI_STOP_PCT) = self.keep
+        self.tmp.cleanup()
+
+    def snap(self, o, equity=1000.0, avail=600.0, upnl=0.0):
+        o._exsnap = {"at": int(self.clock.time() * 1000), "balance": equity - upnl, "upnl": upnl, "available": avail, "positions": []}
+
+    def rows(self):
+        out = []
+        for n in sorted(os.listdir(cb.REPORT_DIR)) if os.path.isdir(cb.REPORT_DIR) else []:
+            if n.startswith("binance_ai_"):
+                with open(os.path.join(cb.REPORT_DIR, n), encoding="utf-8") as f:
+                    out += [json.loads(x) for x in f if x.strip()]
+        return out
+
+    def test_off_by_default_does_nothing(self):
+        bb.AI_MODE = False
+        o = engine(base_state())
+        self.snap(o)
+        o.ai_tick()
+        o.ai_guard()
+        self.assertEqual(self.posts, [])
+        self.assertEqual(o.live.orders, [])
+        self.assertFalse(o.ai_view()["on"])
+
+    def test_no_key_keeps_rule_engine(self):
+        o = engine(base_state(), key="")
+        self.snap(o)
+        o.ai_tick()
+        self.assertEqual(self.posts, [])
+        self.assertFalse(o.ai_on())
+
+    def test_rule_signals_go_paper_while_ai_on(self):
+        o = engine(base_state())
+        self.assertEqual(o.live_ok({"rid": "r", "side": "short"}), 0)
+        self.assertIn("AI 판단 방식(설정)", json.dumps(o.state["liveSkip"], ensure_ascii=False))
+
+    def test_open_and_close_follow_ai(self):
+        st = base_state()
+        st["positions"]["BBBUSDT"] = {"side": "short", "entry": 21.0, "tp": 1, "sl": 99, "usdt": 42.0, "qty": 2.0, "live": True,
+                                      "at": int(self.clock.time() * 1000) - 3600_000, "deadline": 9e12, "rid": "x", "desc": "숏 규칙"}
+        o = engine(st)
+        self.snap(o)
+        self.answer = {"view": "A 강세", "notes": "A를 본다",
+                       "actions": [{"do": "close", "symbol": "BBBUSDT", "why": "반등"},
+                                   {"do": "open", "symbol": "AAA", "side": "long", "usdt": 100, "why": "돌파"}]}
+        o.ai_tick()
+        self.assertEqual(len(self.posts), 1)
+        self.assertEqual(self.posts[0]["headers"]["x-api-key"], "k")
+        self.assertIn(("BBBUSDT", "AI 정리", False), o.booked)
+        p = st["positions"]["AAAUSDT"]
+        self.assertTrue(p["ai"] and p["live"])
+        self.assertAlmostEqual(p["usdt"], 100.0, places=1)
+        self.assertAlmostEqual(p["sl"], 9.0)                      # 진입가 10 → 바깥 손절 -10%
+        self.assertEqual(len(o.live.stops), 1)
+        self.assertLess(o.live.stops[0][2], 9.0)                  # 거래소 손절은 그보다 여유폭만큼 더 바깥
+        self.assertEqual(st["ai"]["notes"], "A를 본다")
+        self.assertEqual(st["ai"]["tok"], {"calls": 1, "in": 1000, "out": 200})
+        row = self.rows()[-1]
+        self.assertEqual(row["kind"], "decision")
+        self.assertEqual([x["do"] for x in row["done"]], ["close", "open"])
+        o.ai_tick()                                               # 간격 안에는 다시 부르지 않음
+        self.assertEqual(len(self.posts), 1)
+
+    def test_bad_actions_are_not_executed(self):
+        st = base_state()
+        st["positions"]["AAAUSDT"] = {"side": "long", "entry": 10.0, "tp": 1e9, "sl": 9, "usdt": 50.0, "qty": 5.0, "live": True, "ai": True,
+                                      "at": int(self.clock.time() * 1000), "deadline": 9e12, "rid": None, "desc": "AI"}
+        o = engine(st)
+        self.snap(o)
+        self.answer = {"view": "", "actions": [
+            {"do": "open", "symbol": "ZZZUSDT", "side": "long", "usdt": 50, "why": "대상 밖"},
+            {"do": "open", "symbol": "XRPUSDT", "side": "long", "usdt": 50, "why": "보호 코인"},
+            {"do": "open", "symbol": "BBBUSDT", "side": "up", "usdt": 50, "why": "방향 이상"},
+            {"do": "open", "symbol": "BBBUSDT", "side": "long", "usdt": "많이", "why": "금액 이상"},
+            {"do": "open", "symbol": "AAAUSDT", "side": "long", "usdt": 50, "why": "이미 보유"},
+            {"do": "close", "symbol": "CCCUSDT", "why": "없는 종목"},
+            "엉뚱한 값", {"do": "leverage", "x": 20}]}
+        o.ai_tick()
+        self.assertEqual(o.live.orders, [])
+        self.assertEqual(len(st["ai"]["last"]["skipped"]), 6)
+        self.assertEqual(st["ai"]["last"]["done"], [])
+
+    def test_amount_is_capped_by_available_margin(self):
+        o = engine(base_state())
+        self.snap(o, avail=100.0)
+        self.answer = {"view": "", "actions": [{"do": "open", "symbol": "AAAUSDT", "side": "short", "usdt": 5000, "why": "크게"},
+                                               {"do": "open", "symbol": "BBBUSDT", "side": "short", "usdt": 5000, "why": "또"}]}
+        o.ai_tick()
+        self.assertLessEqual(o.state["positions"]["AAAUSDT"]["usdt"], 97.0)
+        self.assertNotIn("BBBUSDT", o.state["positions"])        # 남은 증거금이 없어 두 번째는 안 들어감
+        self.assertEqual(o.state["ai"]["last"]["skipped"][0]["why"], "가용 증거금 부족")
+
+    def test_paused_blocks_new_entries(self):
+        st = base_state()
+        st["guard"]["paused"] = True
+        o = engine(st)
+        self.snap(o)
+        self.answer = {"view": "", "actions": [{"do": "open", "symbol": "AAAUSDT", "side": "long", "usdt": 50, "why": "x"}]}
+        o.ai_tick()
+        self.assertEqual(o.live.orders, [])
+
+    def test_stop_failure_closes_right_away(self):
+        o = engine(base_state())
+        o.live.fail_stop = True
+        self.snap(o)
+        self.answer = {"view": "", "actions": [{"do": "open", "symbol": "AAAUSDT", "side": "long", "usdt": 50, "why": "x"}]}
+        o.ai_tick()
+        self.assertNotIn("AAAUSDT", o.state["positions"])
+        self.assertTrue(any(r == "보호 손절 실패로 즉시 정리" for _, r, _ in o.booked))
+
+    def test_bad_answer_changes_nothing(self):
+        o = engine(base_state())
+        self.snap(o)
+
+        class Broken:
+            @staticmethod
+            def post(url, timeout=None, headers=None, json=None):
+                return Resp({"content": [{"type": "text", "text": "지금은 잘 모르겠습니다"}], "usage": {}})
+        bb.requests = Broken
+        with self.assertRaises(RuntimeError):
+            o.ai_tick()
+        self.assertEqual(o.live.orders, [])
+        self.clock.t += 60
+        bb.requests = type("X", (), {"post": staticmethod(lambda *a, **k: (_ for _ in ()).throw(AssertionError("다시 부르면 안 됨")))})
+        o.ai_tick()                                               # 실패 뒤 5분 안에는 다시 부르지 않음
+
+    def test_guard_needs_two_readings_then_closes_all_and_pauses(self):
+        st = base_state()
+        for s, side in (("AAAUSDT", "long"), ("BBBUSDT", "short")):
+            st["positions"][s] = {"side": side, "entry": PX[s], "tp": 1e9 if side == "long" else 0.0001, "sl": 1, "usdt": 100.0, "qty": 1.0,
+                                  "live": True, "ai": True, "at": int(self.clock.time() * 1000), "deadline": 9e12, "rid": None, "desc": "AI"}
+        st["positions"]["CCCUSDT"] = {"side": "long", "entry": 5.0, "live": False}       # 모의 포지션은 건드리지 않음
+        o = engine(st)
+        self.snap(o, equity=1000.0)
+        o.ai_guard()
+        self.clock.t += 600
+        self.snap(o, equity=960.0)                                # -4%: 한도 안
+        o.ai_guard()
+        self.assertFalse(st["guard"].get("paused"))
+        self.clock.t += 60
+        self.snap(o, equity=940.0)                                # -6%: 첫 번째
+        o.ai_guard()
+        o.ai_guard()                                              # 같은 조회를 다시 봐도 세지 않음
+        self.assertFalse(st["guard"].get("paused"))
+        self.assertEqual(o.live.orders, [])
+        self.clock.t += 60
+        self.snap(o, equity=941.0)                                # 두 번째 조회도 한도 밖 → 발동
+        o.ai_guard()
+        self.assertTrue(st["guard"]["paused"])
+        self.assertIn("24시간 총자산", st["guard"]["pausedWhy"])
+        self.assertEqual(sorted(s for s, _, _, r in o.live.orders if r), ["AAAUSDT", "BBBUSDT"])
+        self.assertEqual(list(st["positions"]), ["CCCUSDT"])
+        self.assertEqual(self.rows()[-1]["kind"], "guard")
+        st["guard"]["paused"] = False                             # 대표님이 '거래 재개'
+        self.clock.t += 60
+        self.snap(o, equity=941.0)
+        o.ai_guard()
+        o.ai_guard()
+        self.assertFalse(st["guard"]["paused"])                   # 재개 뒤에는 지금 총자산부터 다시 잼
+        self.assertEqual(st["ai"]["drop24"], 0.0)
+
+    def test_guard_ignores_stale_or_failed_account_reads(self):
+        o = engine(base_state())
+        self.snap(o, equity=1000.0)
+        o.ai_guard()
+        self.clock.t += 60
+        o._exsnap = {"at": int(self.clock.time() * 1000), "balance": 0.0, "upnl": 0.0, "available": 0, "err": "timeout"}
+        o.ai_guard()
+        o._exsnap = {"at": int((self.clock.time() - 3600) * 1000), "balance": 10.0, "upnl": 0.0, "available": 0}
+        o.ai_guard()
+        self.assertFalse(o.state["guard"].get("paused"))
+
+    def test_prompt_states_the_fixed_limits(self):
+        o = engine(base_state())
+        self.snap(o)
+        system, user = o.ai_prompt(o.ai_snapshot())
+        self.assertIn("-10%", system)
+        self.assertIn("5% 넘게", system)
+        self.assertIn("AAA,10", user)
+        self.assertIn("가용 증거금 600", user)
+
+    def test_settings_registered_with_safe_defaults(self):
+        for k in ("BINANCE_AI_MODE", "BINANCE_AI_MODEL", "BINANCE_AI_EVERY_MIN", "BINANCE_AI_GUARD_PCT", "BINANCE_AI_STOP_PCT"):
+            self.assertIn(k, cb.APP_SETTINGS)
+        self.assertEqual(self.keep[7], False)                     # 모듈 기본값: 꺼짐
+
+
+if __name__ == "__main__":
+    unittest.main()
