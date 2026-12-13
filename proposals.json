@@ -1415,7 +1415,8 @@
       "pr": "https://github.com/btypenine/chamdom/pull/122",
       "branch": "ai/20261213-ai-trader",
       "createdAt": "2026-12-13T20:05:00+09:00",
-      "status": "pending"
+      "status": "merged",
+      "mergedAt": "2026-12-13T20:19:00+09:00"
     }
   ]
 }
