@@ -116,6 +116,11 @@ class AiTest(unittest.TestCase):
         self.posts = []
 
         def fake_get(path, params=None):
+            if path == "/fapi/v1/exchangeInfo":
+                return {"symbols": [{"symbol": s, "contractType": "PERPETUAL", "quoteAsset": "USDT", "status": "TRADING"}
+                                    for s in ("AAAUSDT", "BBBUSDT", "XRPUSDT")]}
+            if path == "/fapi/v1/ticker/24hr":
+                return [{"symbol": s, "quoteVolume": "1000"} for s in ("AAAUSDT", "BBBUSDT", "XRPUSDT")]
             if path == "/fapi/v1/premiumIndex":
                 return [{"symbol": s, "lastFundingRate": "0.0001"} for s in PX]
             if path == "/fapi/v1/klines":
@@ -208,6 +213,7 @@ class AiTest(unittest.TestCase):
         self.answer = {"view": "", "actions": [
             {"do": "open", "symbol": "ZZZUSDT", "side": "long", "usdt": 50, "why": "대상 밖"},
             {"do": "open", "symbol": "XRPUSDT", "side": "long", "usdt": 50, "why": "보호 코인"},
+            {"do": "open", "symbol": "BTCUSDT", "side": "long", "usdt": 50, "why": "표에는 있지만 대상 밖(흐름 참고용)"},
             {"do": "open", "symbol": "BBBUSDT", "side": "up", "usdt": 50, "why": "방향 이상"},
             {"do": "open", "symbol": "BBBUSDT", "side": "long", "usdt": "많이", "why": "금액 이상"},
             {"do": "open", "symbol": "AAAUSDT", "side": "long", "usdt": 50, "why": "이미 보유"},
@@ -215,7 +221,7 @@ class AiTest(unittest.TestCase):
             "엉뚱한 값", {"do": "leverage", "x": 20}]}
         o.ai_tick()
         self.assertEqual(o.live.orders, [])
-        self.assertEqual(len(st["ai"]["last"]["skipped"]), 6)
+        self.assertEqual(len(st["ai"]["last"]["skipped"]), 7)
         self.assertEqual(st["ai"]["last"]["done"], [])
 
     def test_amount_is_capped_by_available_margin(self):
@@ -315,6 +321,8 @@ class AiTest(unittest.TestCase):
         self.assertIn("-10%", system)
         self.assertIn("5% 넘게", system)
         self.assertIn("AAA,10", user)
+        self.assertIn("BTC, ETH 을(를) 뺀 전부", user)
+        self.assertEqual(o.ai_snapshot()["tradable"], ["AAAUSDT", "BBBUSDT"])
         self.assertIn("가용 증거금 600", user)
 
     def test_settings_registered_with_safe_defaults(self):

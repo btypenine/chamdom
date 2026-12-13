@@ -110,6 +110,7 @@ AI_GUARD_PCT = 5.0                 # BINANCE_AI_GUARD_PCT: 24시간 총자산 �
 AI_STOP_PCT = 10.0                 # BINANCE_AI_STOP_PCT: AI 진입마다 거는 바깥 손절(진입가 대비 %) — PC·AI가 멈춰도 거래소가 끊어 줌
 AI_MAX_HOLD_DAYS = 30              # AI 포지션은 시간 제한 없이 AI가 정리. 다만 이 기간을 넘기면 정리
 AI_MIN_USDT = 10.0                 # AI 진입 최소 금액
+AI_TOP_N = 60                      # AI가 보는 대상: 거래대금 상위 이만큼(규칙 엔진이 규칙을 찾았는지와 무관) + 보유 종목
 AI_RETRY_SEC = 300                 # AI 호출이 실패하면 이만큼 뒤에 다시
 SIDE_CAP_LIVE = 0                 # 대시보드 설정 BINANCE_SIDE_CAP: 같은 방향(롱끼리·숏끼리) 실보유를 이 개수까지만. 0 = 제한 없음(기본 = 기존 동작)
                                   #   bt-lab 실험 8(11-24, 실제 선물 15분봉 125일·40종목): 제한 없음 대비 3개 제한은 거래당 성적은 같고(-0.007% → -0.017%, 차이는 오차 범위)
@@ -3119,7 +3120,12 @@ class Engine:
         if not eq:
             return None
         st = self.state
-        syms = sorted(set(st["strategies"]) | {s for s, p in st["positions"].items() if p.get("live")} | {"BTCUSDT", "ETHUSDT"})
+        held = {s for s, p in st["positions"].items() if p.get("live")}
+        try:
+            top = set(top_symbols(AI_TOP_N))                     # 보호 코인·제외 종목은 여기서 이미 빠짐
+        except Exception:
+            top = set(st["strategies"])
+        syms = sorted(top | held | {"BTCUSDT", "ETHUSDT"})       # BTC·ETH 는 대상이 아니어도 시장 흐름을 보라고 표에 넣음
         try:
             fund = {d["symbol"]: float(d.get("lastFundingRate") or 0) * 100 for d in get("/fapi/v1/premiumIndex")}
         except Exception:
@@ -3158,6 +3164,7 @@ class Engine:
         a = st.setdefault("ai", {})
         return {"at": datetime.now(KST).strftime("%Y-%m-%d %H:%M KST"), "equity": round(eq, 2), "available": round(avail, 2),
                 "drop24": a.get("drop24", 0.0), "paused": bool(st["guard"].get("paused")), "rows": rows, "px": px, "positions": pos,
+                "tradable": sorted(s for s in top if s in px),
                 "hist": (a.get("hist") or [])[-15:], "stat": a.get("stat") or {}, "notes": a.get("notes") or ""}
 
     def ai_prompt(self, snap):
@@ -3189,6 +3196,8 @@ class Engine:
             "네가 한 지난 거래(최근 15건): " + (json.dumps(snap["hist"], ensure_ascii=False) if snap["hist"] else "아직 없음") + "\n"
             "누적: " + (json.dumps(snap["stat"], ensure_ascii=False) if snap["stat"] else "없음") + "\n\n"
             "네 메모(지난 판단 때 남긴 것):\n" + (snap["notes"] or "아직 없음") + "\n\n"
+            "새로 진입할 수 있는 종목: 표에 있는 종목 중 " + (", ".join(s.replace("USDT", "") for s in snap["px"] if s not in set(snap.get("tradable") or snap["px"])) or "없음")
+            + " 을(를) 뺀 전부(뺀 종목은 흐름 참고용)\n"
             "시세 표 — 종목(USDT 선물),현재가,1시간%,4시간%,24시간%,7일%,24시간 고저 안 위치(0=저점·100=고점),24시간 거래대금÷7일 하루 평균,직전 펀딩비%\n"
             + "\n".join(snap["rows"]))
         return system, user
@@ -3254,7 +3263,7 @@ class Engine:
         st, a = self.state, self.state.setdefault("ai", {})
         acts = out.get("actions") if isinstance(out.get("actions"), list) else []
         done, skipped = [], []
-        ok_syms = set(snap["px"])
+        ok_syms = set(snap.get("tradable") or snap["px"])
         for x in acts[:30]:
             if not isinstance(x, dict) or x.get("do") != "close":
                 continue
