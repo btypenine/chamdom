@@ -1,15 +1,17 @@
 # -*- coding: utf-8 -*-
-"""bt-lab 실험 19: 장이 오를 때 숏 대응 + 깊은 손실 조기 정리 (대표님 요청 12-08)
-배경: 실주문 한 달 수익이 급락한 이틀에 몰려 있고, 하루 손익과 BTC 24시간 등락의 상관이 -0.89. 보유 중 국면이 바뀐 숏 141회는 거래당 -0.55%.
-질문 1: BTC 24시간이 +1.5% 이상(엔진의 '상승' 국면)이 되면 숏을 어떻게 다루는 게 나은가
-  - 새 숏 안 함 / 상승으로 바뀌는 순간 보유 숏 정리(모두·손실만·수익만) / 수익 숏 본전 손절 / 숏 손절 좁힘 / 조합
-  - 문턱 +3%, BTC 2시간 +1% 기준도 같이 봄
-질문 2: 깊은 손실 조기 정리(손절폭 4% 이상인 거래가 순손익 -2.5%에 닿으면 정리)가 135일 기준으로도 나은가
-방법: 실험 18 과 같은 틀(실제 선물 15분봉, 학습 20일 → 다음 5일, 거래대금 상위 40종목, 한 계좌처럼 시간순, 수수료 0.05%x2 + 밀림 0.02%x2, 1회 50 USDT)
-- 국면은 직전 봉 종가까지의 BTC 로 계산 → 이번 봉 시가에 행동(미래 값 안 씀)
-- '바뀌는 순간 정리' = 직전 봉은 상승이 아니었고 이번 봉은 상승인 봉의 시가로 정리
-- 본전 손절·손절 좁힘은 상승 국면인 동안 계속 적용
-- 오르는 날/내리는 날 합계 = BTC 가 그날(96봉) +1.5% 이상 / -1.5% 이하였던 날의 손익 합
+"""bt-lab 실험 20: 손절 폭 제한 + 물타기(한 번 추가)·진입 금액 절반 (대표님 요청 12-13)
+배경: 규칙 대부분이 후보 중 가장 넓은 칸(익절 +3%·손절 -5%·최대 60시간)으로 뽑힘 → 이기면 +3, 지면 -5 라 승률 63% 안팎이 본전.
+      최근 1주 실주문 110회 승률 53% · -47.92 USDT. 대표님 제안: 물타기를 허용하고 진입 기본 금액을 절반으로 줄여 자금 여유를 둠.
+질문 1(손절 폭): 손절 후보에서 넓은 칸을 빼고 규칙을 다시 뽑으면 성적이 달라지는가
+  - 모양 'sl3' = 손절 후보 -3%까지 / 'rr1' = 손절이 익절보다 넓지 않은 조합만 / 뽑힌 규칙은 그대로 두고 손절만 좁힘(-3%, -2%)
+질문 2(물타기): 진입 금액을 절반(25 USDT)으로 줄이고, 첫 진입 대비 일정 % 밀리면 같은 금액으로 한 번 더 들어가면 어떤가
+  - 추가 지점 -1.5/-2.5/-3.5%, 익절을 원래 자리에 두는 경우와 평단 기준으로 당기는 경우, 두 번 추가, 금액을 안 줄이고 추가(자금 2배)
+  - 손절가는 첫 진입 기준 그대로(물타도 손절은 유지). 손절폭이 추가 지점보다 1%p 이상 넓은 규칙만 물탐
+방법: 실험 19 와 같은 틀(실제 선물 15분봉, 학습 20일 → 다음 5일, 거래대금 상위 40종목, 한 계좌처럼 시간순, 수수료 0.05%x2 + 밀림 0.02%x2, 기준 금액 50 USDT)
+- 추가 진입은 봉 저가가 추가 지점에 닿으면 그 가격(시가가 이미 더 밀려 있으면 시가)에 체결로 봄. 같은 봉에서 원래 익절가에도 닿았으면 지금 방식대로 익절로 봄(추가 안 함)
+- 추가한 봉에서는 익절 판정을 하지 않음(봉 안 순서를 알 수 없어 보수적으로). 손절은 같은 봉에서도 판정
+- 거래당 % 와 합계는 모두 기준 금액 50 USDT 대비로 환산 → 변형끼리 금액으로 바로 비교 가능
+- '최대 투입' = 동시에 들어가 있던 금액 합계의 최대(USDT). 증거금이 실제로 얼마나 필요한지 보는 값
 분석 전용 — 봇 동작에는 영향 없음
 """
 import io, json, math, os, random, sys, time, zipfile, zlib
@@ -46,6 +48,8 @@ ZKCUSDT ZKPUSDT""".split()
 # 전략 모양(익절·손절·보유) 후보 묶음. base = 지금 봇 그대로
 SPACES = {
     "base": {"tp": list(cb.TP_CHOICES), "sl": list(cb.SL_CHOICES), "hold": list(cb.HOLD_CHOICES)},
+    "sl3": {"tp": list(cb.TP_CHOICES), "sl": [x for x in cb.SL_CHOICES if x >= -3.0], "hold": list(cb.HOLD_CHOICES)},
+    "rr1": {"tp": list(cb.TP_CHOICES), "sl": list(cb.SL_CHOICES), "hold": list(cb.HOLD_CHOICES), "rr": 1.0},
 }
 
 D = {}            # sym -> {"o","h","l","c","q","ok"} (전체 시간축에 맞춘 배열)
@@ -226,6 +230,11 @@ def sel_task(args):
         split = int(ser.n * (1 - cb.BT_HOLDOUT))
         for _ in range(cb.BT_TRIALS):
             spec = cb.random_spec(rng)
+            if sp.get("rr"):
+                ok_sl = [x for x in sp["sl"] if abs(x) <= sp["rr"] * spec["tp"] + 1e-9]
+                if not ok_sl:
+                    continue
+                spec["sl"] = rng.choice(ok_sl)
             tr = cb.stats(cb.backtest(ser, spec, end=split))
             if tr["n"] < cb.EXPLORE_MIN_TRADES or tr["edge"] < cb.EXPLORE_MIN_EDGE:
                 continue
@@ -258,7 +267,8 @@ BASE_P = {"max_open": 10, "side_cap": None, "net_cap": None, "regime": False, "f
           "tstop": None, "sl_cap": None, "hold_cap": None, "hedge": None, "hedge_band": 25.0, "hedge_free": 0.0,
           "tpt": None, "tpt_half": False, "tpt_slip": 0.0,
           "no_short_up": False, "up_close": None, "up_be": None, "up_sl": None, "up_thr": REG_UP, "up_src": "24h", "up_slip": 0.0,
-          "deep_cut": None}
+          "deep_cut": None,
+          "size": 1.0, "add": None, "add_tp": "avg"}
 
 
 def simulate(sel, W0, NW, P):
@@ -272,6 +282,10 @@ def simulate(sel, W0, NW, P):
     eq = []
     skipped = {"cap": 0, "side": 0, "net": 0, "regime": 0, "flow": 0}
     max_same = 0
+    max_inv = 0.0
+    adds = 0
+    SZ = P["size"]
+    ADD = sorted(P["add"]) if P["add"] else []
     prev_up = False
     sigsets = [{sym: set(info["sig"]) for sym, info in sel[w]} for w in range(NW)]
     for i in range(W0, NT):
@@ -314,7 +328,8 @@ def simulate(sel, W0, NW, P):
             slp = spec["sl"] if P["sl_cap"] is None else max(spec["sl"], P["sl_cap"])
             hold = spec["hold"] if P["hold_cap"] is None else min(spec["hold"], P["hold_cap"])
             pos[sym] = {"side": side, "entry": entry, "tp": cb.target_price(entry, spec["tp"]), "stop": entry * (1 + slp / 100),
-                        "j": i, "hold": hold, "maxfav": 0.0, "reg": reg, "beta": info["beta"], "moved": False}
+                        "j": i, "hold": hold, "maxfav": 0.0, "reg": reg, "beta": info["beta"], "moved": False,
+                        "legs": [entry], "tpPct0": spec["tp"], "addok": bool(ADD) and abs(slp) >= ADD[-1] + 1.0}
             if P["deep_cut"] and abs(slp) >= P["deep_cut"][0]:
                 dc = entry * (1 - P["deep_cut"][1] / 100) / ((1 - SLIP) * (1 - FEE))
                 if dc > pos[sym]["stop"]:
@@ -332,6 +347,18 @@ def simulate(sel, W0, NW, P):
             else:
                 o, h, l, c = 1 / d["o"][i], 1 / d["l"][i], 1 / d["h"][i], 1 / d["c"][i]
             ex = why = None
+            added_now = False
+            while p["addok"] and len(p["legs"]) - 1 < len(ADD) and h < p["tp"]:
+                trig = p["legs"][0] * (1 - ADD[len(p["legs"]) - 1] / 100)
+                if l > trig or trig <= p["stop"]:
+                    break
+                fill = trig if (o >= trig or i == p["j"]) else o
+                p["legs"].append(fill * (1 + SLIP) * (1 + FEE))
+                adds += 1
+                added_now = True
+                if P["add_tp"] == "avg":
+                    avg = len(p["legs"]) / sum(1 / e for e in p["legs"])      # 같은 금액씩 산 평단
+                    p["tp"] = cb.target_price(avg, p["tpPct0"])
             if up and p["side"] == "short" and p["j"] < i and not p.get("ton"):
                 onet = (o * (1 - SLIP) * (1 - FEE) / p["entry"] - 1) * 100      # 이번 봉 시가 기준 순손익
                 m = P["up_close"]
@@ -358,6 +385,8 @@ def simulate(sel, W0, NW, P):
                     p["stop"] = max(p["stop"], p["peak"] * (1 - P["tpt"] / 100))
             elif l <= p["stop"]:
                 ex, why = (p["stop"] if o >= p["stop"] else o), ("본전·좁힘" if p["moved"] else ("조기정리" if p.get("dc") else "손절"))
+            elif added_now:
+                pass                                               # 추가한 봉에서는 익절·시간 판정 안 함(보수적)
             elif h >= p["tp"] and P["tpt"]:
                 p["ton"], p["peak"] = True, p["tp"]
                 p["tpPct"] = (p["tp"] * (1 - SLIP) * (1 - FEE) / p["entry"] - 1) * 100
@@ -373,17 +402,17 @@ def simulate(sel, W0, NW, P):
             if ex is not None:
                 if p.get("ton") and P["tpt_slip"]:
                     ex *= 1 - P["tpt_slip"] / 100
-                pct = (ex * (1 - SLIP) * (1 - FEE) / p["entry"] - 1) * 100
+                pct = sum(ex * (1 - SLIP) * (1 - FEE) / e - 1 for e in p["legs"]) * 100 * SZ
                 if p.get("ton") and P["tpt_half"]:
                     pct = (pct + p["tpPct"]) / 2
                 realized += pct / 100 * NOTIONAL
-                trades.append((i, sym, p["side"], pct, why, i - p["j"], p["reg"], w, p.get("tpPct") if p.get("ton") else None))
+                trades.append((i, sym, p["side"], pct, why, i - p["j"], p["reg"], w, p.get("tpPct") if p.get("ton") else None, len(p["legs"]) - 1))
                 if pct < 0:
                     cool[sym] = i + 1 + cb.LOSS_COOLDOWN_MIN
                 del pos[sym]
                 continue
             if p.get("ton"):
-                unreal += (c * (1 - SLIP) * (1 - FEE) / p["entry"] - 1) * NOTIONAL
+                unreal += sum(c * (1 - SLIP) * (1 - FEE) / e - 1 for e in p["legs"]) * NOTIONAL * SZ
                 continue
             p["maxfav"] = max(p["maxfav"], (h / p["entry"] - 1) * 100)
             if P["be"] and p["maxfav"] >= P["be"][0]:
@@ -394,7 +423,8 @@ def simulate(sel, W0, NW, P):
                 ns_ = p["entry"] * (1 + p["maxfav"] / 100) * (1 - P["trail"][1] / 100)
                 if ns_ > p["stop"]:
                     p["stop"], p["moved"] = ns_, True
-            unreal += (c * (1 - SLIP) * (1 - FEE) / p["entry"] - 1) * NOTIONAL
+            unreal += sum(c * (1 - SLIP) * (1 - FEE) / e - 1 for e in p["legs"]) * NOTIONAL * SZ
+        max_inv = max(max_inv, sum(len(p["legs"]) for p in pos.values()) * NOTIONAL * SZ)
         # 3) 헤지 (BTC 선물로 순노출 상쇄): 이번 봉 동안 들고 있던 헤지의 손익 → 봉 끝에서 목표로 조정
         if P["hedge"]:
             if H:
@@ -409,7 +439,12 @@ def simulate(sel, W0, NW, P):
                 H = target
         eq.append(realized + hedge_pnl - hedge_fee + unreal)
     bday = [(bc[min(NT - 1, W0 + k + 95)] / bc[W0 + k - 1] - 1) * 100 for k in range(0, NT - W0, 96)]
-    return summarize(trades, eq, hedge_pnl, hedge_fee, skipped, max_same, NW, bday)
+    r = summarize(trades, eq, hedge_pnl, hedge_fee, skipped, max_same, NW, bday)
+    at = [t[3] for t in trades if t[9]]
+    r["adds"] = [adds, len(at), round(sum(at) / len(at), 3) if at else 0.0, round(sum(1 for x in at if x > 0) / len(at) * 100, 1) if at else 0.0,
+                 round(sum(at) / 100 * NOTIONAL, 1)]
+    r["maxInvest"] = round(max_inv, 1)
+    return r
 
 
 def summarize(trades, eq, hedge_pnl, hedge_fee, skipped, max_same, NW, bday=()):
@@ -438,7 +473,10 @@ def summarize(trades, eq, hedge_pnl, hedge_fee, skipped, max_same, NW, bday=()):
     hold_w = [t[5] for t in trades if t[3] > 0]
     hold_l = [t[5] for t in trades if t[3] <= 0]
     med = lambda xs: (sorted(xs)[len(xs) // 2] * 15 / 60) if xs else 0
-    return {"n": n, "win": round(wins / n * 100, 1) if n else 0, "avg": round(sum(pcts) / n, 3) if n else 0,
+    wp = [x for x in pcts if x > 0]
+    lp = [x for x in pcts if x <= 0]
+    return {"avgWin": round(sum(wp) / len(wp), 3) if wp else 0, "avgLoss": round(sum(lp) / len(lp), 3) if lp else 0,
+            "n": n, "win": round(wins / n * 100, 1) if n else 0, "avg": round(sum(pcts) / n, 3) if n else 0,
             "total": round(eq[-1], 1) if eq else 0, "tradePnl": round(sum(pcts) / 100 * NOTIONAL, 1),
             "hedge": round(hedge_pnl - hedge_fee, 1), "hedgeFee": round(hedge_fee, 1),
             "dd": round(dd, 1), "worstDay": round(min(days), 1) if days else 0, "bestDay": round(max(days), 1) if days else 0,
@@ -463,34 +501,32 @@ def line(name, r):
             f"샤프 {r['sharpe']:+.2f} · 플러스 구간 {r['posWin']} 날 {r['posDays']} · 롱 {r['long'][0]}회 {r['long'][1]:+.2f}% "
             f"숏 {r['short'][0]}회 {r['short'][1]:+.2f}% · 같은방향 최대 {r['maxSame']} · 앞/뒤 절반 {r['half'][0]:+.1f}/{r['half'][1]:+.1f}"
             f" · 오르는 날 {r['upDays'][0]}일 {r['upDays'][1]:+.1f} / 내리는 날 {r['downDays'][0]}일 {r['downDays'][1]:+.1f} / 그 밖 {r['flatDays'][0]}일 {r['flatDays'][1]:+.1f}"
+            + f" · 평균 이익 {r['avgWin']:+.2f}% / 평균 손실 {r['avgLoss']:+.2f}% · 최대 투입 {r.get('maxInvest', 0):.0f}"
+            + (f" · 물탄 거래 {r['adds'][1]}회(추가 {r['adds'][0]}번) 승률 {r['adds'][3]:.1f}% 거래당 {r['adds'][2]:+.2f}% 합 {r['adds'][4]:+.1f}" if r.get('adds') and r['adds'][0] else "")
             + (f" · 익절 지점 닿은 거래 {r['tpt'][0]}회 실제 {r['tpt'][1]:+.2f}% (바로 익절했다면 {r['tpt'][2]:+.2f}%)" if r['tpt'][0] else ""))
 
 
+HALF = {"size": 0.5}
 VARIANTS = [
-    ("지금 방식", {}),
-    ("상승 국면엔 새 숏 안 함", {"no_short_up": True}),
-    ("국면 맞는 방향만(상승 숏·하락 롱 안 함)", {"regime": True}),
-    ("상승 전환 때 보유 숏 모두 정리", {"up_close": "all"}),
-    ("상승 전환 때 손실 숏만 정리", {"up_close": "lose"}),
-    ("상승 전환 때 수익 숏만 정리", {"up_close": "win"}),
-    ("상승 국면 수익 숏 본전 손절", {"up_be": 0.3}),
-    ("상승 국면 숏 손절 -2.5%로 좁힘", {"up_sl": -2.5}),
-    ("새 숏 안 함 + 보유 숏 모두 정리", {"no_short_up": True, "up_close": "all"}),
-    ("새 숏 안 함 + 손실 숏만 정리", {"no_short_up": True, "up_close": "lose"}),
-    ("새 숏 안 함 + 수익 숏 본전 손절", {"no_short_up": True, "up_be": 0.3}),
-    ("새 숏 안 함 + 숏 손절 -2.5%", {"no_short_up": True, "up_sl": -2.5}),
-    ("새 숏 안 함 + 모두 정리 + 정리 밀림 0.1%", {"no_short_up": True, "up_close": "all", "up_slip": 0.1}),
-    ("문턱 +3%: 새 숏 안 함", {"no_short_up": True, "up_thr": 3.0}),
-    ("문턱 +3%: 새 숏 안 함 + 모두 정리", {"no_short_up": True, "up_close": "all", "up_thr": 3.0}),
-    ("BTC 2시간 +1%: 새 숏 안 함", {"no_short_up": True, "up_src": "2h", "up_thr": 1.0}),
-    ("BTC 2시간 +1%: 새 숏 안 함 + 모두 정리", {"no_short_up": True, "up_close": "all", "up_src": "2h", "up_thr": 1.0}),
-    ("깊은 손실 조기 정리(-2.5%)", {"deep_cut": (4.0, 2.5)}),
-    ("깊은 손실 조기 정리(-3.5%)", {"deep_cut": (4.0, 3.5)}),
-    ("조기 정리(-2.5%) + 새 숏 안 함", {"deep_cut": (4.0, 2.5), "no_short_up": True}),
+    ("지금 방식(50, 물타기 없음)", {}),
+    ("금액 절반(25), 물타기 없음", {**HALF}),
+    ("절반 + -2.5%에서 한 번 추가(익절 평단 기준)", {**HALF, "add": [2.5]}),
+    ("절반 + -2.5%에서 한 번 추가(익절 원래 자리)", {**HALF, "add": [2.5], "add_tp": "keep"}),
+    ("절반 + -1.5%에서 한 번 추가(평단)", {**HALF, "add": [1.5]}),
+    ("절반 + -3.5%에서 한 번 추가(평단)", {**HALF, "add": [3.5]}),
+    ("절반 + 두 번 추가(-1.7%, -3.4%, 평단)", {**HALF, "add": [1.7, 3.4]}),
+    ("절반 + 한 번 추가 + 동시 20칸", {**HALF, "add": [2.5], "max_open": 20}),
+    ("절반 + 한 번 추가 + 같은 방향 최대 3", {**HALF, "add": [2.5], "side_cap": 3}),
+    ("금액 그대로(50) + -2.5%에서 한 번 추가(평단)", {"add": [2.5]}),
+    ("손절만 -3%로 좁힘(규칙 그대로)", {"sl_cap": -3.0}),
+    ("손절만 -2%로 좁힘(규칙 그대로)", {"sl_cap": -2.0}),
     ("같은 방향 최대 3", {"side_cap": 3}),
-    ("같은 방향 최대 3 + 새 숏 안 함", {"side_cap": 3, "no_short_up": True}),
 ]
-VARIANTS_ALT = VARIANTS
+VARIANTS_ALT = [
+    ("지금 방식(50, 물타기 없음)", {}),
+    ("같은 방향 최대 3", {"side_cap": 3}),
+    ("절반 + -1.5%에서 한 번 추가(평단)", {**HALF, "add": [1.5]}),
+]
 
 
 def main():
@@ -553,12 +589,13 @@ def main():
         print("  못 들어간 신호:", b["skipped"])
     # 구간별 흐름: 현재 방식과 주요 조합
     print("\n===== 구간별 손익(USDT, base 모양) — BTC 변화와 함께")
-    keys = ["지금 방식", "상승 국면엔 새 숏 안 함", "새 숏 안 함 + 보유 숏 모두 정리", "깊은 손실 조기 정리(-2.5%)"]
+    keys = ["지금 방식(50, 물타기 없음)", "절반 + -2.5%에서 한 번 추가(익절 평단 기준)", "금액 그대로(50) + -2.5%에서 한 번 추가(평단)", "손절만 -3%로 좁힘(규칙 그대로)"]
     for w in range(NW):
         s0 = W0 + w * STEP
         e = min(s0 + STEP, NT) - 1
-        row = " · ".join(f"{k[:12]} {out['spaces']['base'][k]['winPnl'][w]:+6.1f}" for k in keys if w < len(out['spaces']['base'][k]['winPnl']))
-        print(f"[{w + 1:>2}] {kst(T[s0])}~ BTC {(bc[e] / bc[s0] - 1) * 100:+5.1f}% · {row}")
+        row = " · ".join(f"{k[:14]} {out['spaces']['base'][k]['winPnl'][w]:+6.1f}" for k in keys if w < len(out['spaces']['base'][k]['winPnl']))
+        alt = " · ".join(f"{sp} {out['spaces'][sp]['지금 방식(50, 물타기 없음)']['winPnl'][w]:+6.1f}" for sp in out["spaces"] if sp != "base")
+        print(f"[{w + 1:>2}] {kst(T[s0])}~ BTC {(bc[e] / bc[s0] - 1) * 100:+5.1f}% · {row} · {alt}")
     for sp in out["spaces"]:
         for r in out["spaces"][sp].values():
             r.pop("winPnl", None)
