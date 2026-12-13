@@ -2175,7 +2175,7 @@ class Engine:
         if reason == "익절":
             self.tp_run_start("live", sym, p, exit_px)
         g = self.state["guard"]
-        if reason != MANUAL_CLOSE:                               # 사람이 대시보드에서 끊은 거래는 '연속 손실 쉼' 계산에서 뺌
+        if reason != MANUAL_CLOSE and not self.ai_on():          # 사람이 끊은 거래와 AI 판단 방식 중의 거래는 '연속 손실 쉼' 계산에서 뺌(쉼은 규칙 신호에만 쓰는 장치)
             g["streak"] = g.get("streak", 0) + 1 if pct <= 0 else 0
         rest = ""
         if g.get("streak", 0) >= LOSS_STREAK_MAX:

@@ -99,6 +99,8 @@ class AiLoopTest(unittest.TestCase):
             self.assertEqual(st["tradeLog"][-1]["exit"] if st["tradeLog"][-1].get("live") else
                              [t for t in st["tradeLog"] if t.get("live")][-1]["exit"], "AI 정리")
             self.assertEqual(st["liveLedger"]["trades"], 1)
+            self.assertEqual(st["guard"].get("streak", 0), 0)                                      # AI 거래는 '연속 손실 쉼'에 세지 않음
+            self.assertFalse(st["guard"].get("restUntil"))
             self.assertFalse(any(o[0] != sym and not o[3] for o in w.orders))                      # 규칙 신호는 실주문으로 나가지 않음
             files = os.listdir(cb.REPORT_DIR)
             ai_rows = []
