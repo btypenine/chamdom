@@ -63,6 +63,11 @@ import chamdom_bot as cb          # 전략 생성·백테스트·지표·Firebas
 # 이 엔진이 새로 쓰는 대시보드 설정 — 같은 폴더의 공용 파일(chamdom_bot.py)이 아직 옛 버전이어도 받아들이게 여기서도 등록
 cb.APP_SETTINGS.setdefault("BINANCE_SIDE_CAP", ("num", (0, 10)))
 cb.APP_SETTINGS.setdefault("BINANCE_TREND_PAPER", ("choice", ("off", "on")))
+cb.APP_SETTINGS.setdefault("BINANCE_AI_MODE", ("choice", ("off", "on")))
+cb.APP_SETTINGS.setdefault("BINANCE_AI_MODEL", ("choice", ("claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5")))
+cb.APP_SETTINGS.setdefault("BINANCE_AI_EVERY_MIN", ("num", (15, 240)))
+cb.APP_SETTINGS.setdefault("BINANCE_AI_GUARD_PCT", ("num", (1, 30)))
+cb.APP_SETTINGS.setdefault("BINANCE_AI_STOP_PCT", ("num", (3, 50)))
 
 FAPI = "https://fapi.binance.com"
 KST = timezone(timedelta(hours=9))
@@ -98,6 +103,15 @@ WH_MIN_N = 8                      #   약한 구간 판단: 최근 청산 100건
 TR_HOURS = 4                      # 관찰 전용: 익절로 끝난 거래가 그 뒤 4시간 동안 같은 방향으로 더 갔는지 기록 (익절폭·트레일링 판단 근거)
 TR_MAX_OPEN = 40                  #   동시에 추적하는 익절 건 최대 수 (넘으면 오래된 것부터 버림)
 SW_LOOK, SW_MIN = 20, 10          # 관찰 전용 '약한 방향': 같은 방향 최근 모의 20회(최소 10회) 평균이 0 미만이면 진입에 표시만 함
+AI_MODE = False                    # 대시보드 설정 BINANCE_AI_MODE=on + bot_config.env 의 ANTHROPIC_API_KEY 가 있을 때만: 종목·방향·금액·청산을 AI가 정함 (기본 꺼짐 = 기존 동작)
+AI_MODEL = "claude-sonnet-5-5"     # BINANCE_AI_MODEL
+AI_EVERY_MIN = 60.0                # BINANCE_AI_EVERY_MIN: AI가 판단하는 간격(분) 15~240
+AI_GUARD_PCT = 5.0                 # BINANCE_AI_GUARD_PCT: 24시간 총자산 최고점 대비 이만큼(%) 줄면 전부 정리하고 멈춤
+AI_STOP_PCT = 10.0                 # BINANCE_AI_STOP_PCT: AI 진입마다 거는 바깥 손절(진입가 대비 %) — PC·AI가 멈춰도 거래소가 끊어 줌
+AI_MAX_HOLD_DAYS = 30              # AI 포지션은 시간 제한 없이 AI가 정리. 다만 이 기간을 넘기면 정리
+AI_MIN_USDT = 10.0                 # AI 진입 최소 금액
+AI_TOP_N = 60                      # AI가 보는 대상: 거래대금 상위 이만큼(규칙 엔진이 규칙을 찾았는지와 무관) + 보유 종목
+AI_RETRY_SEC = 300                 # AI 호출이 실패하면 이만큼 뒤에 다시
 SIDE_CAP_LIVE = 0                 # 대시보드 설정 BINANCE_SIDE_CAP: 같은 방향(롱끼리·숏끼리) 실보유를 이 개수까지만. 0 = 제한 없음(기본 = 기존 동작)
                                   #   bt-lab 실험 8(11-24, 실제 선물 15분봉 125일·40종목): 제한 없음 대비 3개 제한은 거래당 성적은 같고(-0.007% → -0.017%, 차이는 오차 범위)
                                   #   최대 낙폭 -115 → -57 USDT, 최악의 하루 -29 → -13 USDT (1회 50 USDT 기준). 넘는 신호는 모의로만 기록
@@ -706,6 +720,23 @@ class Engine:
         except ValueError:
             _sb = 0.5
         EXCHANGE_STOP_BUFFER = _sb if 0.2 <= _sb <= 0.5 else 0.5
+        global AI_MODE, AI_MODEL, AI_EVERY_MIN, AI_GUARD_PCT, AI_STOP_PCT
+        for _k, _d in (("BINANCE_AI_MODE", "off"), ("BINANCE_AI_MODEL", "claude-sonnet-5-5"), ("BINANCE_AI_EVERY_MIN", "60"),
+                       ("BINANCE_AI_GUARD_PCT", "5"), ("BINANCE_AI_STOP_PCT", "10")):
+            c.setdefault(_k, _d)                                                 # 대시보드에 기본값으로 보이게
+        AI_MODE = str(c.get("BINANCE_AI_MODE", "off")).strip().lower() == "on"   # 기본 꺼짐 = 기존 동작
+        _m = str(c.get("BINANCE_AI_MODEL", "")).strip()
+        AI_MODEL = _m if _m in cb.APP_SETTINGS["BINANCE_AI_MODEL"][1] else "claude-sonnet-5-5"
+
+        def _rng(k, d, lo, hi):                                                  # 범위 밖·잘못된 값은 기본값
+            try:
+                v = float(str(c.get(k, d)).replace(",", "").strip() or d)
+            except ValueError:
+                return d
+            return v if lo <= v <= hi else d
+        AI_EVERY_MIN = _rng("BINANCE_AI_EVERY_MIN", 60.0, 15, 240)
+        AI_GUARD_PCT = _rng("BINANCE_AI_GUARD_PCT", 5.0, 1, 30)
+        AI_STOP_PCT = _rng("BINANCE_AI_STOP_PCT", 10.0, 3, 50)
         c.setdefault("BINANCE_MONTH_LOSS_USDT", f"{MONTH_LOSS_DEFAULT:g}")      # 대시보드에 '기본값 40'으로 보이게
         self.month_loss = num("BINANCE_MONTH_LOSS_USDT", MONTH_LOSS_DEFAULT)
         self._last_exchange_check = 0
@@ -1948,6 +1979,8 @@ class Engine:
         """실주문 해도 되면 금액(USDT), 아니면 0 — 돈 지키기 조건을 모두 통과해야 함"""
         if not self.live_on():
             return self.live_skip("실주문 꺼짐(설정 paper·키 확인 실패)")
+        if self.ai_on():
+            return self.live_skip("AI 판단 방식(설정)")            # AI가 실주문을 맡는 동안 규칙 신호는 모의로만 기록
         rb = self.state["ruleBook"].get(strat["rid"]) or {}
         if rb.get("status") != "proven" and not self.side_ok(strat["side"], rb):
             return self.live_skip(self.skip_why(rb))
@@ -2162,6 +2195,11 @@ class Engine:
             + (" · 하루 손실 한도 도달 → 9시까지 실주문 중지" if ll["dayPnl"] <= -self.daily_loss else "")
             + (" · 월 손실 한도 도달 → 다음 달까지 실주문 중지" if ll["monthPnl"] <= -self.month_loss else "") + rest)
         self.ledger_trade(sym, p, exit_px, pct, usdt, reason, True)      # 기록 전용: 거래 장부
+        if p.get("ai"):
+            try:
+                self.ai_note_close(sym, p, pct, usdt, reason)
+            except Exception as e:
+                self.ai_warn("거래 기록 실패", e)
 
     def close_live(self, sym, price, reason, record=True):
         p = self.state["positions"][sym]
@@ -2381,6 +2419,7 @@ class Engine:
         if typ == "resume":
             rested = g.get("restUntil", 0) > now
             g["paused"] = False
+            g.pop("pausedWhy", None)
             if rested:
                 g.update({"restUntil": 0, "streak": 0, "resumedAt": int(now * 1000)})
             ll = self.live_day()
@@ -2710,7 +2749,7 @@ class Engine:
             reason = "익절" if hit_tp else ("손절" if hit_sl else ("보유시간 초과" if time.time() >= p["deadline"] else None))
             if reason == "손절" and p.get("beMoved"):
                 reason = "본전 정리"                              # 본전 위로 올린 손절에 걸림 — 손절 관찰(넘침·재진입)에 섞이지 않게 따로 부름
-            if not reason and DEEP_CUT_LIVE and p.get("live") and p.get("dcPct") is not None:
+            if not reason and DEEP_CUT_LIVE and p.get("live") and not p.get("ai") and p.get("dcPct") is not None:
                 # 설정 BINANCE_DEEP_CUT=on: 손절폭 4%↑ 실주문이 순손익 -2.5% 이하로 빠지면 끝까지 기다리지 않고 정리
                 # (사유에 '손절'을 넣지 않음 → 손절 넘침·재진입 관찰에 섞이지 않게)
                 reason = "깊은 손실 조기 정리"
@@ -3005,6 +3044,319 @@ class Engine:
             save_state(self.state)
 
     # --- 대시보드·보고서 ---
+    # ---------------- AI 판단 거래 (설정 BINANCE_AI_MODE=on + bot_config.env 의 ANTHROPIC_API_KEY 가 있을 때만) ----------------
+    # 종목·방향·금액·청산을 AI가 정함. 규칙 엔진의 1회 금액·칸 수·익절·손절·손실 한도는 AI 주문에 적용하지 않음.
+    # 기계가 지키는 것은 위험 대비뿐: ① 24시간 총자산 낙폭 차단 ② 종목별 거래소 보호 손절 ③ 레버리지 1배(코드 고정)
+    def ai_on(self):
+        return bool(AI_MODE and self.cfg.get("ANTHROPIC_API_KEY") and self.live_on())
+
+    def ai_warn(self, what, e=None):
+        """AI 쪽 문제는 10분에 한 번만 적음 (매매 반복문은 계속 돎)"""
+        k = getattr(self, "_ai_warned", {})
+        if time.time() - k.get(what, 0) >= 600:
+            k[what] = time.time()
+            self._ai_warned = k
+            log(f"[AI 판단] {what}" + (f": {str(e)[:140]}" if e is not None else ""))
+        self.state.setdefault("ai", {})["err"] = {"at": int(time.time() * 1000), "what": what, "msg": str(e)[:140] if e is not None else ""}
+
+    def ai_equity(self):
+        """총자산(지갑 + 평가손익). 조회가 실패했거나 5분 넘게 오래된 값이면 None"""
+        ex = getattr(self, "_exsnap", None) or {}
+        if ex.get("err") or ex.get("balance") is None or time.time() * 1000 - (ex.get("at") or 0) > 5 * 60 * 1000:
+            return None, None, None
+        return (ex.get("balance") or 0) + (ex.get("upnl") or 0), ex.get("available") or 0.0, ex.get("at")
+
+    def ai_guard(self):
+        """위험 차단: 최근 24시간 총자산 최고점에서 AI_GUARD_PCT% 넘게 줄면 실보유를 모두 정리하고 새 진입을 멈춤(대시보드 '거래 재개'를 누를 때까지).
+        한 번 잘못 읽힌 값으로 발동하지 않게 서로 다른 조회 2번 연속일 때만 발동"""
+        if not self.ai_on():
+            return
+        eq, _, at = self.ai_equity()
+        if not eq or eq <= 0:
+            return
+        a = self.state.setdefault("ai", {})
+        h, now = a.setdefault("eqHist", []), time.time()
+        if not h or now - h[-1][0] >= 300:
+            h.append([int(now), round(eq, 2)])
+        while h and h[0][0] < now - 24 * 3600:
+            h.pop(0)
+        peak = max([x[1] for x in h] + [eq])
+        drop = (eq / peak - 1) * 100
+        a["drop24"], a["peak24"] = round(drop, 2), round(peak, 2)
+        g = self.state["guard"]
+        if drop > -AI_GUARD_PCT or g.get("paused"):
+            a["guardN"] = 0
+            return
+        if a.get("guardSeen") != at:
+            a["guardSeen"], a["guardN"] = at, a.get("guardN", 0) + 1
+        if a["guardN"] < 2:
+            return
+        g.update({"paused": True, "pausedAt": int(now * 1000), "pausedWhy": f"24시간 총자산 {drop:.1f}% (한도 -{AI_GUARD_PCT:g}%)"})
+        log(f"★[위험 차단] 24시간 총자산 {peak:.1f} → {eq:.1f} USDT ({drop:.1f}%, 한도 -{AI_GUARD_PCT:g}%) → 실보유 전부 정리하고 새 진입 멈춤 · 대시보드 '거래 재개'를 누르면 다시 시작")
+        syms = [s for s, p in self.state["positions"].items() if p.get("live")]
+        try:
+            px = prices(syms) if syms else {}
+        except Exception:
+            px = {}
+        for s in syms:
+            p = self.state["positions"].get(s)
+            if not p:
+                continue
+            p["aiOut"] = "위험 차단"
+            try:
+                self.close_live(s, px.get(s) or p["entry"], "위험 차단(24시간 손실)", record=False)
+            except Exception as e:
+                log(f"[경고] {s} 위험 차단 정리 실패(거래소 보호 손절은 그대로): {str(e)[:120]}")
+        left = [s for s in syms if s in self.state["positions"]]
+        a.update({"guardAt": int(now * 1000), "guardN": 0, "eqHist": [[int(now), round(eq, 2)]]})   # 재개 뒤에는 지금 총자산부터 다시 잼
+        ledger_append(f"binance_ai_{datetime.now(KST):%Y-%m}.jsonl",
+                      {"v": 1, "at": int(now * 1000), "kind": "guard", "peak": round(peak, 2), "equity": round(eq, 2),
+                       "dropPct": round(drop, 2), "limitPct": AI_GUARD_PCT, "closed": [s for s in syms if s not in left], "left": left})
+        save_state(self.state)
+
+    def ai_snapshot(self):
+        """AI에게 보여 줄 재료: 시세 표(1시간봉 7일) + 계좌·보유 + 지난 AI 거래 + AI가 스스로 남긴 메모"""
+        eq, avail, _ = self.ai_equity()
+        if not eq:
+            return None
+        st = self.state
+        held = {s for s, p in st["positions"].items() if p.get("live")}
+        try:
+            top = set(top_symbols(AI_TOP_N))                     # 보호 코인·제외 종목은 여기서 이미 빠짐
+        except Exception:
+            top = set(st["strategies"])
+        syms = sorted(top | held | {"BTCUSDT", "ETHUSDT"})       # BTC·ETH 는 대상이 아니어도 시장 흐름을 보라고 표에 넣음
+        try:
+            fund = {d["symbol"]: float(d.get("lastFundingRate") or 0) * 100 for d in get("/fapi/v1/premiumIndex")}
+        except Exception:
+            fund = {}
+        rows, px = [], {}
+        for s in syms:
+            try:
+                k = get("/fapi/v1/klines", {"symbol": s, "interval": "1h", "limit": 169})
+            except Exception:
+                continue
+            if len(k) < 30:
+                continue
+            c = [float(x[4]) for x in k]
+            cur = c[-1]
+            hi, lo = max(float(x[2]) for x in k[-24:]), min(float(x[3]) for x in k[-24:])
+            qv = [float(x[7]) for x in k]
+            day = sum(qv) / max(1.0, len(qv) / 24)
+            r = lambda n: (cur / c[-1 - n] - 1) * 100 if len(c) > n else 0.0
+            px[s] = cur
+            rows.append(f"{s.replace('USDT', '')},{cur:.6g},{r(1):+.1f},{r(4):+.1f},{r(24):+.1f},{(cur / c[0] - 1) * 100:+.1f},"
+                        f"{(cur - lo) / (hi - lo) * 100 if hi > lo else 50:.0f},{sum(qv[-24:]) / day if day else 1:.1f},{fund.get(s, 0):+.3f}")
+            time.sleep(0.03)
+        if not rows:
+            return None
+        now = time.time()
+        pos = []
+        for s, p in st["positions"].items():
+            if not p.get("live"):
+                continue
+            cur = px.get(s) or p["entry"]
+            g = (cur / p["entry"] - 1) if p["side"] == "long" else (p["entry"] / cur - 1)
+            pos.append({"symbol": s, "side": p["side"], "usdt": round(p.get("usdt", 0), 1), "entry": p["entry"], "now": cur,
+                        "pnlPct": round(g * 100, 2), "pnlUsdt": round(p.get("usdt", 0) * g, 2),
+                        "heldHours": round((now * 1000 - p["at"]) / 3600000, 1), "by": "ai" if p.get("ai") else "rule",
+                        "why": p.get("aiWhy") or p.get("desc", ""), "stopPx": p.get("stopPx")})
+        a = st.setdefault("ai", {})
+        return {"at": datetime.now(KST).strftime("%Y-%m-%d %H:%M KST"), "equity": round(eq, 2), "available": round(avail, 2),
+                "drop24": a.get("drop24", 0.0), "paused": bool(st["guard"].get("paused")), "rows": rows, "px": px, "positions": pos,
+                "tradable": sorted(s for s in top if s in px),
+                "hist": (a.get("hist") or [])[-15:], "stat": a.get("stat") or {}, "notes": a.get("notes") or ""}
+
+    def ai_prompt(self, snap):
+        system = (
+            "너는 바이낸스 USDⓈ-M 선물 계좌 하나를 맡은 자율 트레이더다. 사람은 개입하지 않는다. "
+            "아래 시세·계좌·네 지난 거래와 메모를 보고 진입·청산·관망을 스스로 정한다.\n"
+            "정해진 지표 규칙(볼린저밴드, 골든크로스 같은 틀)을 따를 필요는 없다. 무엇을 근거로 삼을지도 네가 정한다. "
+            "손실 중인 포지션을 더 들고 갈지 끊을지도 그때의 판단으로 정한다.\n"
+            "바꿀 수 없는 사실:\n"
+            "- 레버리지 1배·격리. 새 진입 금액의 합은 가용 증거금(available) 이내여야 한다.\n"
+            "- 종목당 포지션은 하나. 이미 든 종목에 더 넣을 수는 없다(늘리려면 정리 뒤 다시 진입).\n"
+            "- 시장가 주문이다. 수수료는 왕복 약 0.1%이고 체결 밀림이 더 있다. 잦은 매매는 그만큼 깎인다.\n"
+            f"- 진입마다 거래소 손절이 진입가 대비 -{AI_STOP_PCT:g}% 부근에 자동으로 걸린다. 그 전에 네가 정리할 수 있다.\n"
+            f"- 최근 24시간 총자산 최고점에서 {AI_GUARD_PCT:g}% 넘게 줄면 모든 포지션이 강제 정리되고, 사람이 다시 켤 때까지 멈춘다.\n"
+            f"- 다음 판단은 약 {AI_EVERY_MIN:g}분 뒤다. 그 사이에는 아무것도 할 수 없다.\n"
+            "- paused 가 true 이면 새 진입은 실행되지 않는다(정리는 된다).\n"
+            "- 아무것도 하지 않는 것도 정상적인 선택이다. 근거가 약하면 쉰다.\n"
+            "목표: 총자산을 지키면서 불린다.\n"
+            "notes 는 다음 판단 때 네가 다시 읽는 유일한 기억이다. 배운 것, 지금 보는 관점, 다음에 확인할 것을 2000자 안으로 전체를 다시 써라.\n"
+            "출력은 JSON 하나만 쓴다. 다른 글은 쓰지 않는다. 형식:\n"
+            '{"view":"지금 시장을 어떻게 보는지 2~3문장","actions":[{"do":"open","symbol":"BTCUSDT","side":"long","usdt":50,"why":"근거"},'
+            '{"do":"close","symbol":"ETHUSDT","why":"근거"}],"notes":"다음에 읽을 메모"}\n'
+            "actions 는 비워도 된다. side 는 long 또는 short. usdt 는 진입 금액(최소 10).")
+        user = (
+            f"시각: {snap['at']}\n계좌: 총자산 {snap['equity']} USDT · 가용 증거금 {snap['available']} USDT · "
+            f"24시간 최고점 대비 {snap['drop24']:+.2f}% · paused={str(snap['paused']).lower()}\n\n"
+            "보유 포지션(by=ai 는 네가 연 것, rule 은 예전 규칙 엔진이 연 것 — 둘 다 네가 정리할 수 있다):\n"
+            + (json.dumps(snap["positions"], ensure_ascii=False) if snap["positions"] else "없음") + "\n\n"
+            "네가 한 지난 거래(최근 15건): " + (json.dumps(snap["hist"], ensure_ascii=False) if snap["hist"] else "아직 없음") + "\n"
+            "누적: " + (json.dumps(snap["stat"], ensure_ascii=False) if snap["stat"] else "없음") + "\n\n"
+            "네 메모(지난 판단 때 남긴 것):\n" + (snap["notes"] or "아직 없음") + "\n\n"
+            "새로 진입할 수 있는 종목: 표에 있는 종목 중 " + (", ".join(s.replace("USDT", "") for s in snap["px"] if s not in set(snap.get("tradable") or snap["px"])) or "없음")
+            + " 을(를) 뺀 전부(뺀 종목은 흐름 참고용)\n"
+            "시세 표 — 종목(USDT 선물),현재가,1시간%,4시간%,24시간%,7일%,24시간 고저 안 위치(0=저점·100=고점),24시간 거래대금÷7일 하루 평균,직전 펀딩비%\n"
+            + "\n".join(snap["rows"]))
+        return system, user
+
+    def ai_call(self, snap):
+        system, user = self.ai_prompt(snap)
+        res = requests.post("https://api.anthropic.com/v1/messages", timeout=90, headers={
+            "x-api-key": self.cfg["ANTHROPIC_API_KEY"], "anthropic-version": "2023-06-01", "content-type": "application/json"},
+            json={"model": AI_MODEL, "max_tokens": 3000, "system": system, "messages": [{"role": "user", "content": user}]})
+        if res.status_code != 200:
+            raise RuntimeError(f"AI 응답 실패 {res.status_code}: {res.text[:120]}")
+        d = res.json()
+        a = self.state.setdefault("ai", {})
+        u = d.get("usage") or {}
+        tk = a.setdefault("tok", {"calls": 0, "in": 0, "out": 0})
+        tk["calls"] += 1
+        tk["in"] += int(u.get("input_tokens") or 0)
+        tk["out"] += int(u.get("output_tokens") or 0)
+        text = "".join(b.get("text", "") for b in d.get("content", []) if b.get("type") == "text")
+        i, j = text.find("{"), text.rfind("}")
+        if i < 0 or j <= i:
+            raise RuntimeError("AI 답에서 판단(JSON)을 찾지 못함")
+        out = json.loads(text[i:j + 1])
+        if not isinstance(out, dict):
+            raise RuntimeError("AI 답 형식이 다름")
+        return out
+
+    def ai_open(self, sym, side, usdt, px, why):
+        """AI 진입: 시장가 + 거래소 보호 손절(진입가 대비 -AI_STOP_PCT%, 그 바깥 여유폭). 익절·보유 시간은 AI가 다음 판단 때 정함"""
+        long_ = side == "long"
+        if not self.live.filters:
+            self.live.sync()
+            self.live.load_filters()
+        qty, need = self.live.qty_for(sym, usdt, px)
+        if not qty:
+            return 0.0, f"최소 주문 {need:.0f} USDT 미달" if need else "수량 계산 실패"
+        cur = self.state["positions"].get(sym)
+        if cur and not cur.get("live"):
+            self.close_paper(sym, px, "AI 진입으로 모의 정리")
+        self.live.prepare(sym)
+        avg, filled = self.live.market(sym, "BUY" if long_ else "SELL", qty)
+        if filled <= 0 or avg <= 0:
+            return 0.0, "체결 확인 실패"
+        sl = avg * (1 - AI_STOP_PCT / 100) if long_ else avg * (1 + AI_STOP_PCT / 100)
+        p = {"side": side, "entry": avg, "tp": avg * 1000 if long_ else avg / 1000, "sl": sl, "usdt": filled * avg, "qty": filled,
+             "live": True, "ai": True, "at": int(time.time() * 1000), "deadline": int(time.time()) + AI_MAX_HOLD_DAYS * 86400,
+             "rid": None, "desc": "AI 판단: " + why[:80], "aiWhy": why[:300], "maxFav": 0.0, "sigPx": px}
+        self.state["positions"][sym] = p
+        save_state(self.state)
+        log(f"★[실주문 진입] {sym} {'롱' if long_ else '숏'} {filled} ({filled * avg:.1f} USDT · AI 판단) @ {avg:.6g} · 바깥 손절 {sl:.6g} · {why[:120]}")
+        try:
+            self.mkt_mark(sym)                                   # 기록 전용: 진입 때 시장 지표
+        except Exception:
+            pass
+        if not self.arm_stop(sym, p):
+            log(f"[돈 지키기] {sym} 거래소 보호 손절을 못 걸어서 바로 정리")
+            self.close_live(sym, px, "보호 손절 실패로 즉시 정리", record=False)
+            return 0.0, "보호 손절을 못 걸어 바로 정리함"
+        return filled * avg, ""
+
+    def ai_apply(self, out, snap):
+        """AI 판단을 검사한 뒤 실행: 정리 먼저, 그다음 진입. 대상 밖 종목·잘못된 값·가용 증거금 초과는 실행하지 않고 사유를 남김"""
+        st, a = self.state, self.state.setdefault("ai", {})
+        acts = out.get("actions") if isinstance(out.get("actions"), list) else []
+        done, skipped = [], []
+        ok_syms = set(snap.get("tradable") or snap["px"])
+        for x in acts[:30]:
+            if not isinstance(x, dict) or x.get("do") != "close":
+                continue
+            sym, why = str(x.get("symbol") or "").upper(), str(x.get("why") or "")[:200]
+            p = st["positions"].get(sym)
+            if not p or not p.get("live"):
+                skipped.append({"do": "close", "symbol": sym, "why": "실보유 없음"})
+                continue
+            p["aiOut"] = why
+            self.close_live(sym, snap["px"].get(sym) or p["entry"], "AI 정리", record=False)
+            (skipped if sym in st["positions"] else done).append({"do": "close", "symbol": sym, "why": why if sym not in st["positions"] else "정리 주문 실패"})
+        left = max(0.0, float(snap["available"]) * 0.97)
+        for x in acts[:30]:
+            if not isinstance(x, dict) or x.get("do") != "open":
+                continue
+            sym, side, why = str(x.get("symbol") or "").upper(), str(x.get("side") or "").lower(), str(x.get("why") or "")[:300]
+            if not sym.endswith("USDT"):
+                sym += "USDT"
+            try:
+                usdt = float(x.get("usdt"))
+            except (TypeError, ValueError):
+                usdt = 0.0
+            bad = ("새 진입 멈춤 상태" if st["guard"].get("paused") else
+                   "대상 종목이 아님" if sym not in ok_syms or sym.replace("1000", "").replace("USDT", "") in cb.PROTECTED_COINS else
+                   "방향 값이 다름" if side not in ("long", "short") else
+                   "이미 실보유 중" if (st["positions"].get(sym) or {}).get("live") else
+                   "금액 값이 다름" if not (usdt > 0) else "")
+            if not bad:
+                usdt = min(usdt, left)
+                if usdt < AI_MIN_USDT:
+                    bad = "가용 증거금 부족"
+            if bad:
+                skipped.append({"do": "open", "symbol": sym, "why": bad})
+                continue
+            try:
+                got, err = self.ai_open(sym, side, usdt, snap["px"][sym], why)
+            except Exception as e:
+                got, err = 0.0, ("증거금 부족" if "-2019" in str(e) else f"주문 오류: {str(e)[:80]}")
+            if got:
+                left = max(0.0, left - got)
+                done.append({"do": "open", "symbol": sym, "side": side, "usdt": round(got, 1), "why": why})
+            else:
+                skipped.append({"do": "open", "symbol": sym, "why": err})
+        if isinstance(out.get("notes"), str) and out["notes"].strip():
+            a["notes"] = out["notes"].strip()[:2000]
+        view = str(out.get("view") or "")[:600]
+        a["last"] = {"at": int(time.time() * 1000), "view": view, "done": done, "skipped": skipped}
+        a.pop("err", None)
+        log(f"[AI 판단] {view[:200]} · 실행 {len(done)}건" + (f" · 실행 안 함 {len(skipped)}건" if skipped else ""))
+        ledger_append(f"binance_ai_{datetime.now(KST):%Y-%m}.jsonl",
+                      {"v": 1, "at": a["last"]["at"], "kind": "decision", "model": AI_MODEL, "equity": snap["equity"], "available": snap["available"],
+                       "view": view, "done": done, "skipped": skipped, "notes": a.get("notes", ""), "tok": dict(a.get("tok") or {})})
+        save_state(st)
+
+    def ai_tick(self):
+        if not self.ai_on():
+            if AI_MODE and not self.cfg.get("ANTHROPIC_API_KEY"):
+                self.ai_warn("설정은 켜져 있지만 bot_config.env 에 ANTHROPIC_API_KEY 가 없어 시작하지 못함 → 기존 규칙 방식으로 계속")
+            return
+        a, now = self.state.setdefault("ai", {}), time.time()
+        if now - a.get("lastAt", 0) < AI_EVERY_MIN * 60 or now - a.get("lastTry", 0) < AI_RETRY_SEC:
+            return
+        if self.state["guard"].get("paused") and not any(p.get("live") for p in self.state["positions"].values()):
+            return                                               # 멈춘 상태에 실보유도 없으면 판단할 것이 없음(AI 사용료 아낌)
+        a["lastTry"] = now
+        snap = self.ai_snapshot()
+        if not snap:
+            return self.ai_warn("시세·계좌를 읽지 못해 이번 판단은 건너뜀")
+        out = self.ai_call(snap)
+        a["lastAt"] = now
+        self.ai_apply(out, snap)
+
+    def ai_note_close(self, sym, p, pct, usdt, reason):
+        """AI가 연 거래가 끝나면(누가 닫았든) AI 기억용 기록에 남김"""
+        a = self.state.setdefault("ai", {})
+        h = a.setdefault("hist", [])
+        h.append({"t": datetime.now(KST).strftime("%m-%d %H:%M"), "symbol": sym, "side": p["side"], "usdt": round(p.get("usdt", 0), 1),
+                  "pnlPct": round(pct, 2), "pnlUsdt": round(usdt, 2), "heldHours": round((time.time() * 1000 - p["at"]) / 3600000, 1),
+                  "whyIn": p.get("aiWhy", ""), "out": reason + (f": {p['aiOut']}" if p.get("aiOut") and p["aiOut"] != reason else "")})
+        del h[:-40]
+        s = a.setdefault("stat", {"n": 0, "wins": 0, "pnlUsdt": 0.0})
+        s["n"] += 1
+        s["wins"] += 1 if pct > 0 else 0
+        s["pnlUsdt"] = round(s["pnlUsdt"] + usdt, 3)
+
+    def ai_view(self):
+        a = self.state.get("ai") or {}
+        return {"mode": bool(AI_MODE), "on": self.ai_on(), "key": bool(self.cfg.get("ANTHROPIC_API_KEY")), "model": AI_MODEL,
+                "everyMin": AI_EVERY_MIN, "guardPct": AI_GUARD_PCT, "stopPct": AI_STOP_PCT, "lastAt": int(a.get("lastAt", 0) * 1000),
+                "last": a.get("last") or {}, "drop24": a.get("drop24"), "peak24": a.get("peak24"), "guardAt": a.get("guardAt") or 0,
+                "stat": a.get("stat") or {}, "tok": a.get("tok") or {}, "err": a.get("err") or {}, "notes": (a.get("notes") or "")[:800],
+                "hist": (a.get("hist") or [])[-10:]}
+
     def stop_risk(self, px):
         """보고용(매매엔 안 씀): 지금 실보유가 모두 보호 손절에 걸리면 얼마를 잃는지, 오늘 손실 한도 안에 드는지.
         손절가는 거래소 보호 손절(stopPx)이 있으면 그것, 없으면 봇 손절가. 수수료·밀림 가정 포함"""
@@ -3150,7 +3502,7 @@ class Engine:
                         "pnlPct": pct, "at": p["at"], "deadline": p["deadline"] * 1000, "desc": p["desc"],
                         "stopPx": p.get("stopPx"), "p": p.get("p"), "fundPct": p.get("fundPct"),
                         "usdt": round(float(p.get("usdt") or 0), 2), "maxFav": round(p.get("maxFav", 0.0), 2),
-                        "beMoved": bool(p.get("beMoved"))})
+                        "beMoved": bool(p.get("beMoved")), "ai": bool(p.get("ai"))})
         g, evo, now = self.state["guard"], self.state["evo"], time.time()
         ll = self.live_day()
         rest = max(g.get("restUntil", 0), g.get("blockUntil", 0))
@@ -3160,7 +3512,7 @@ class Engine:
                  "restWhy": (g.get("blockWhy") if g.get("blockUntil", 0) > now else f"연속 {LOSS_STREAK_MAX}번 손실") if rest > now else "",
                  "restKind": ("block" if g.get("blockUntil", 0) > now else "streak") if rest > now else "",
                  "restStart": g.get("restStart", 0),
-                 "paused": bool(g.get("paused")), "pausedAt": g.get("pausedAt", 0),
+                 "paused": bool(g.get("paused")), "pausedAt": g.get("pausedAt", 0), "pausedWhy": g.get("pausedWhy", "") if g.get("paused") else "",
                  "armed": sum(1 for q in self.state["positions"].values() if q.get("live") and q.get("stopId")),
                  "liveOpen": sum(1 for q in self.state["positions"].values() if q.get("live")),
                  "sizeRange": [round(self.order_usdt * SIZE_MIN_X * 0.5, 1), round(self.order_usdt * SIZE_MAX_X, 1)],
@@ -3246,6 +3598,7 @@ class Engine:
             "lastSelect": self.state["lastSelect"] * 1000, "phase": getattr(self, "_phase", ""),
             "exposure": self.exposure_view(),
             "trendPaper": self.trend_view(),
+            "ai": self.ai_view(),
             "cmd": self.state.get("cmd") or {}, "cmdLog": (self.state.get("cmdLog") or [])[-8:],
             "cmdPollSec": CMD_POLL_SEC, "cmdMaxAgeSec": CMD_MAX_AGE_SEC,
             "bridge": bool(self.bridge_on() and self.state.get("bridgeInit")),
@@ -3465,6 +3818,14 @@ class Engine:
                 self.check_commands()
                 self.check_resume()
                 self.check_test_order()
+                try:
+                    self.ai_guard()                      # AI 방식일 때만: 24시간 총자산 낙폭 차단
+                except Exception as e:
+                    self.ai_warn("위험 차단 확인 실패", e)
+                try:
+                    self.ai_tick()                       # AI 방식일 때만: 정해진 간격으로 AI 판단 → 진입·정리
+                except Exception as e:
+                    self.ai_warn("이번 판단 실패(보유분의 거래소 손절은 그대로)", e)
                 self.scan()
                 self.upload()
                 self.bridge_poll()
