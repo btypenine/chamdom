@@ -1439,7 +1439,8 @@
       "pr": "https://github.com/btypenine/chamdom/pull/124",
       "branch": "ai/20261213-btc-chart",
       "createdAt": "2026-12-13T23:59:00+09:00",
-      "status": "pending",
+      "status": "merged",
+      "mergedAt": "2026-12-14T01:35:00+09:00",
       "requestId": "req-xlu6hfxgbjv6"
     }
   ]
