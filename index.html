@@ -235,6 +235,14 @@ dialog.sheet { border: 1px solid var(--line); border-radius: 18px; padding: 0; b
 dialog.sheet::backdrop { background: rgb(5 12 20 / .55); }
 .sheet-in { padding: 18px; display: flex; flex-direction: column; gap: 12px; overflow: auto; max-height: calc(var(--sheet-max, calc(100dvh - 32px)) - 2px); }
 .sheet-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.ai-log { display: flex; flex-direction: column; gap: 10px; font-size: 14px; line-height: 1.5; }
+.ai-log h4 { margin: 6px 0 0; font-size: 13px; color: var(--muted); font-weight: 700; }
+.ai-item { border: 1px solid var(--line); border-radius: 12px; padding: 9px 12px; }
+.ai-item .when { font-size: 12.5px; color: var(--muted); font-weight: 650; }
+.ai-item .act { margin-top: 4px; padding-left: 10px; border-left: 3px solid var(--line); }
+.ai-item .act b { font-weight: 750; }
+.ai-item .skip { margin-top: 4px; font-size: 12.5px; color: var(--muted); }
+.ai-memo { white-space: pre-wrap; border: 1px dashed var(--line); border-radius: 12px; padding: 9px 12px; }
 .sheet-head .btn-text { font-size: 15px; padding: 2px 6px; white-space: nowrap; flex: none; }
 .confirm-body { font-size: 15px; display: grid; gap: 8px; text-wrap: pretty; }
 .confirm-body ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
@@ -459,6 +467,12 @@ dialog.sheet::backdrop { background: rgb(5 12 20 / .55); }
   </div>
 </dialog>
 
+<dialog class="sheet" id="aiSheet" aria-labelledby="aiTitle">
+  <div class="sheet-in">
+    <div class="sheet-head"><h3 id="aiTitle">AI 판단 기록</h3><button class="btn-text" type="button" data-close>닫기</button></div>
+    <div id="aiLogBody" class="ai-log"></div>
+  </div>
+</dialog>
 <dialog class="sheet" id="nickSheet" aria-labelledby="nickTitle">
   <form class="sheet-in" method="dialog" id="nickForm">
     <div class="sheet-head"><h3 id="nickTitle">닉네임 바꾸기</h3><button class="btn-text" type="button" data-close>닫기</button></div>
@@ -633,12 +647,13 @@ function renderNotes(b, st) {
     const ai = b.ai || {};
     if (ai.mode) {
       const last = ai.last || {}, tk = ai.tok || {}, sa = ai.stat || {};
-      const acts = (last.done || []).map((x) => x.do === "open" ? `${sideKo(x.side)} ${sym(x.symbol)} ${x.usdt} USDT 진입` : `${sym(x.symbol)} 정리`).join(" · ");
-      const head = ai.on ? `<b>AI 판단 방식으로 거래 중.</b> ${ai.everyMin}분마다 판단 · 24시간 낙폭 ${ai.drop24 != null ? Number(ai.drop24).toFixed(1) + "%" : "-"} / 차단 -${ai.guardPct}% · 종목별 바깥 손절 -${ai.stopPct}%`
+      const acts = (last.done || []).map((x) => x.do === "open" ? `${sideKo(x.side)} ${sym(x.symbol)} ${x.usdt} USDT 진입` : x.do === "set" ? `${sym(x.symbol)} 익절·손절가 변경` : `${sym(x.symbol)} 정리`).join(" · ");
+      const head = ai.on ? `<b>AI 판단 방식으로 거래 중${ai.style ? (ai.style === "careful" ? " (신중)" : " (적극)") : ""}.</b> ${ai.everyMin}분마다 판단 · 24시간 낙폭 ${ai.drop24 != null ? Number(ai.drop24).toFixed(1) + "%" : "-"} / 차단 -${ai.guardPct}% · 종목별 바깥 손절 -${ai.stopPct}%`
         : `<b>AI 판단 방식이 켜져 있지만 시작하지 못함.</b> ${ai.key ? "실주문이 꺼져 있습니다." : "참돔 PC 설정 파일에 ANTHROPIC_API_KEY 가 없습니다."} 그동안은 기존 규칙 방식으로 돕니다.`;
       const body = last.at ? `<br>${hm(last.at)} 판단: ${escapeHtml(last.view || "")}${acts ? "<br>실행: " + escapeHtml(acts) : "<br>실행: 없음(관망)"}${(last.skipped || []).length ? ` · 실행 안 함 ${(last.skipped || []).length}건` : ""}` : (ai.on ? "<br>첫 판단을 기다리는 중입니다." : "");
       const tail = `${sa.n ? `<br>AI 거래 ${sa.n}회 · 익절 ${sa.wins}회 · ${sg(sa.pnlUsdt)} USDT` : ""}${tk.calls ? `<br>AI 호출 ${tk.calls}회 · 입력 ${Math.round((tk.in || 0) / 1000)}천 · 출력 ${Math.round((tk.out || 0) / 1000)}천 토큰` : ""}${(ai.err || {}).what ? `<br>최근 문제(${hm(ai.err.at)}): ${escapeHtml(ai.err.what)}` : ""}`;
-      box.append(note(ai.on ? "info" : "warn", head + body + tail));
+      const lb = el("button", "", "판단 기록"); lb.addEventListener("click", () => openAiLog(ai));
+      box.append(note(ai.on ? "info" : "warn", head + body + tail, (ai.log || []).length || (ai.acts || []).length || (ai.hist || []).length || ai.notes ? lb : null));
     }
     if (g.restUntil && g.restKind === "streak") { const bt = el("button", "", "지금 재개"); bt.addEventListener("click", () => ask("resume")); bt.disabled = !canCmd; box.append(note("", `<b>연속 ${g.streakMax || 3}번 손실로 쉬는 중</b> · ${until(g.restUntil)}. 새 실주문만 쉬고, 들고 있는 포지션은 그대로 관리합니다.`, canCmd ? bt : null)); }
     if (g.restUntil && g.restKind === "block") box.append(note("stop", `<b>거래소 보호 손절을 못 걸어 쉬는 중</b> · ${until(g.restUntil)}. 안전을 위해 시간이 지나야 풀립니다.`));
@@ -654,6 +669,26 @@ function renderNotes(b, st) {
     if ((b.readLimitedUntil || 0) > Date.now()) box.append(note("", `<b>웹페이지 읽기 한도 초과.</b> 버튼·설정이 ${hm(b.readLimitedUntil)} 이후에 전달될 수 있습니다. 급하면 바이낸스 앱을 쓰세요.`));
     if (!canCmd) box.append(note("info", `엔진이 새 버전을 받는 중입니다. 대응 버튼은 10분 안에 켜집니다.`));
   }
+}
+/* AI 판단 기록: 엔진이 올린 최근 판단(ai.log)·실행한 판단(ai.acts)·AI 메모(ai.notes)를 읽기만 함 */
+function aiWhen(ms) { const d = new Date(ms), t = new Date(); return (d.toDateString() === t.toDateString() ? "" : `${d.getMonth() + 1}/${d.getDate()} `) + hm(ms); }
+function aiItem(x) {
+  const done = x.done || [], skip = x.skipped || [];
+  const acts = done.map((a) => `<div class="act"><b>${a.do === "open" ? `${sideKo(a.side)} ${sym(a.symbol)} ${a.usdt} USDT 진입${a.tp ? ` · 익절 +${a.tp}%` : ""}${a.sl ? ` · 손절 -${a.sl}%` : ""}` : a.do === "set" ? `${sym(a.symbol)} 기준 변경${a.tpPx ? ` · 익절가 ${a.tpPx}` : ""}${a.slPx ? ` · 손절가 ${a.slPx}` : ""}` : `${sym(a.symbol)} 정리`}</b>${a.why ? "<br>" + escapeHtml(a.why) : ""}</div>`).join("");
+  const skips = skip.length ? `<div class="skip">실행 안 함: ${skip.map((a) => `${escapeHtml(sym(a.symbol || ""))} ${a.do === "open" ? "진입" : a.do === "set" ? "기준 변경" : "정리"}(${escapeHtml(a.why || "")})`).join(" · ")}</div>` : "";
+  return `<div class="ai-item"><div class="when">${aiWhen(x.at)}${x.guard ? " · 위험 차단" : done.length ? "" : " · 관망"}</div><div>${escapeHtml(x.view || "")}</div>${acts}${skips}</div>`;
+}
+function openAiLog(ai) {
+  const acts = (ai.acts || []).slice().reverse(), log = (ai.log || []).slice().reverse(), sa = ai.stat || {};
+  const hist = (ai.hist || []).slice().reverse();
+  $("aiLogBody").innerHTML =
+    `<div class="sub">AI가 ${ai.everyMin}분마다 남긴 판단입니다. 맨 위가 가장 최근입니다.${sa.n ? ` 지금까지 AI 거래 ${sa.n}회 · 익절 ${sa.wins}회 · ${sg(sa.pnlUsdt)} USDT` : ""}</div>`
+    + `<h4>AI 거래 결과 (최근 ${hist.length}건)</h4>` + (hist.length ? hist.map((h) => `<div class="ai-item"><div class="when">${escapeHtml(h.t || "")} · ${escapeHtml(h.out || "")}</div><div><b>${sideKo(h.side)} ${sym(h.symbol)} ${h.usdt} USDT → ${sg(h.pnlUsdt)} USDT (${sg(h.pnlPct)}%)</b> · ${h.heldHours}시간 보유</div>${h.whyIn ? `<div class="skip">진입 근거: ${escapeHtml(h.whyIn)}</div>` : ""}</div>`).join("") : `<div class="sub">아직 없음</div>`)
+    + `<h4>실제로 사고판 판단 (최근 ${acts.length}건)</h4>` + (acts.length ? acts.map(aiItem).join("") : `<div class="sub">아직 없음</div>`)
+    + `<h4>최근 판단 (관망 포함 ${log.length}건)</h4>` + (log.length ? log.map(aiItem).join("") : `<div class="sub">아직 없음</div>`)
+    + `<h4>AI 메모 (다음 판단 때 AI가 다시 읽는 기억)</h4><div class="ai-memo">${escapeHtml(ai.notes || "아직 없음")}</div>`
+    + `<div class="sub">전체 기록은 참돔 PC 보고서 폴더의 binance_ai_연-월.jsonl 에 남습니다.</div>`;
+  openSheet($("aiSheet"));
 }
 function escapeHtml(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
 
@@ -914,7 +949,7 @@ function renderPositions(b, live) {
     const range = el("div", "range"); range.style.setProperty("--e", e0.toFixed(1) + "%");
     const en = el("span", "entry"); en.style.left = e0.toFixed(1) + "%"; const tk = el("span", "tick"); tk.style.left = at.toFixed(1) + "%"; range.append(en, tk);
     range.setAttribute("role", "img"); range.setAttribute("aria-label", `손절 ${pct(fS * 100, 1)}부터 익절 ${pct(fT * 100, 1)} 사이에서 지금 ${pct(f * 100, 2)}`);
-    const lbl = el("div", "range-lbl num"); lbl.append(el("span", "", `손절 ${pct(fS * 100, 1)}`), el("span", "", `진입 ${px(p.entry)} → ${px(p.price)}`), el("span", "", p.ai ? "익절은 AI 판단" : `익절 ${pct(fT * 100, 1)}`));
+    const lbl = el("div", "range-lbl num"); lbl.append(el("span", "", `손절 ${pct(fS * 100, 1)}`), el("span", "", `진입 ${px(p.entry)} → ${px(p.price)}`), el("span", "", p.ai && !p.aiTp ? "익절은 AI 판단" : `익절 ${pct(fT * 100, 1)}`));
     const foot = el("div", "p-foot");
     const left = p.deadline ? p.deadline - Date.now() : 0;
     foot.append(el("div", "sub", `${span(Date.now() - (p.at || Date.now()))}째 보유 · ${left > 0 ? "최대 보유까지 " + span(left) : "보유 시간 다 됨"}${p.stopPx ? " · 거래소 손절 걸림" : ""}`));
@@ -1189,6 +1224,7 @@ const SETTINGS = [
   { g: "돈·한도", k: "BINANCE_MONTH_LOSS_USDT", label: "월 손실 한도", hint: "USDT · 닿으면 다음 달까지 새 실주문 멈춤", type: "num", min: 5, max: 2000, step: 5 },
   { g: "진입", k: "BINANCE_LIVE_BASIS", label: "실주문 기준", hint: "모두: 마이너스 규칙만 제외 · 방향별: 모의 50회·+0.30% 이상인 쪽 · 규칙별: 5회·+0.15% 통과 규칙만", type: "choice", opts: [["all", "롱·숏 모두"], ["side", "방향별 성적"], ["rule", "규칙별 통과"]] },
   { g: "AI 판단", k: "BINANCE_AI_MODE", label: "AI 판단 방식", hint: "켜면: 종목·방향·금액·청산을 AI가 정함. 1회 금액·칸 수·익절·손절·손실 한도는 AI 주문에 적용하지 않음 · 참돔 PC 설정 파일에 ANTHROPIC_API_KEY 가 있어야 시작 · 규칙 신호는 모의로만 기록", type: "choice", opts: [["off", "꺼짐"], ["on", "켜기"]] },
+  { g: "AI 판단", k: "BINANCE_AI_STYLE", label: "AI 성향", hint: "적극: 매번 기회를 찾아 진입하고, 진입마다 AI가 정한 익절·손절·보유 시간에 닿으면 엔진이 바로 정리(작은 수익을 여러 번) · 신중: 근거가 뚜렷할 때만 진입", type: "choice", opts: [["active", "적극(작은 수익 여러 번)"], ["careful", "신중(근거 뚜렷할 때만)"]] },
   { g: "AI 판단", k: "BINANCE_AI_EVERY_MIN", label: "AI 판단 간격", hint: "분 · 15~240 · 짧을수록 AI 사용료가 늘어남", type: "num", min: 15, max: 240, step: 15 },
   { g: "AI 판단", k: "BINANCE_AI_MODEL", label: "AI 모델", hint: "판단에 쓰는 모델 · 큰 모델일수록 사용료가 많음", type: "choice", opts: [["claude-sonnet-5-5", "Sonnet 5.5"], ["claude-haiku-5-5", "Haiku 5.5(저렴)"], ["claude-opus-5-5", "Opus 5.5(비쌈)"]] },
   { g: "AI 판단", k: "BINANCE_AI_GUARD_PCT", label: "위험 차단: 24시간 총자산 낙폭", hint: "% · 1~30 · 최근 24시간 총자산 최고점에서 이만큼 줄면 전부 정리하고 멈춤('거래 재개'를 누를 때까지)", type: "num", min: 1, max: 30, step: 1 },

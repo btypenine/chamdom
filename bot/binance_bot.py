@@ -68,6 +68,7 @@ cb.APP_SETTINGS.setdefault("BINANCE_AI_MODEL", ("choice", ("claude-sonnet-5-5", 
 cb.APP_SETTINGS.setdefault("BINANCE_AI_EVERY_MIN", ("num", (15, 240)))
 cb.APP_SETTINGS.setdefault("BINANCE_AI_GUARD_PCT", ("num", (1, 30)))
 cb.APP_SETTINGS.setdefault("BINANCE_AI_STOP_PCT", ("num", (3, 50)))
+cb.APP_SETTINGS.setdefault("BINANCE_AI_STYLE", ("choice", ("active", "careful")))
 
 FAPI = "https://fapi.binance.com"
 KST = timezone(timedelta(hours=9))
@@ -108,6 +109,10 @@ AI_MODEL = "claude-sonnet-5-5"     # BINANCE_AI_MODEL
 AI_EVERY_MIN = 60.0                # BINANCE_AI_EVERY_MIN: AI가 판단하는 간격(분) 15~240
 AI_GUARD_PCT = 5.0                 # BINANCE_AI_GUARD_PCT: 24시간 총자산 최고점 대비 이만큼(%) 줄면 전부 정리하고 멈춤
 AI_STOP_PCT = 10.0                 # BINANCE_AI_STOP_PCT: AI 진입마다 거는 바깥 손절(진입가 대비 %) — PC·AI가 멈춰도 거래소가 끊어 줌
+AI_STYLE = "active"                # BINANCE_AI_STYLE: active = 적극(작은 수익을 여러 번, 진입마다 AI가 익절·손절·보유 시간을 정하고 엔진이 닿는 즉시 정리) · careful = 신중(근거가 뚜렷할 때만, 12-13 처음 방식)
+AI_TP_RANGE = (0.3, 50.0)          # AI가 정하는 익절 폭(%) 허용 범위 — 밖이면 익절선 없이 AI가 다음 판단 때 정리
+AI_SL_MIN = 0.3                    # AI가 정하는 손절 폭(%) 최소. 최대는 AI_STOP_PCT
+AI_HOLD_MIN = 15                   # AI가 정하는 최대 보유 시간(분) 최소
 AI_MAX_HOLD_DAYS = 30              # AI 포지션은 시간 제한 없이 AI가 정리. 다만 이 기간을 넘기면 정리
 AI_MIN_USDT = 10.0                 # AI 진입 최소 금액
 AI_TOP_N = 60                      # AI가 보는 대상: 거래대금 상위 이만큼(규칙 엔진이 규칙을 찾았는지와 무관) + 보유 종목
@@ -720,13 +725,14 @@ class Engine:
         except ValueError:
             _sb = 0.5
         EXCHANGE_STOP_BUFFER = _sb if 0.2 <= _sb <= 0.5 else 0.5
-        global AI_MODE, AI_MODEL, AI_EVERY_MIN, AI_GUARD_PCT, AI_STOP_PCT
+        global AI_MODE, AI_MODEL, AI_EVERY_MIN, AI_GUARD_PCT, AI_STOP_PCT, AI_STYLE
         for _k, _d in (("BINANCE_AI_MODE", "off"), ("BINANCE_AI_MODEL", "claude-sonnet-5-5"), ("BINANCE_AI_EVERY_MIN", "60"),
-                       ("BINANCE_AI_GUARD_PCT", "5"), ("BINANCE_AI_STOP_PCT", "10")):
+                       ("BINANCE_AI_GUARD_PCT", "5"), ("BINANCE_AI_STOP_PCT", "10"), ("BINANCE_AI_STYLE", "active")):
             c.setdefault(_k, _d)                                                 # 대시보드에 기본값으로 보이게
         AI_MODE = str(c.get("BINANCE_AI_MODE", "off")).strip().lower() == "on"   # 기본 꺼짐 = 기존 동작
         _m = str(c.get("BINANCE_AI_MODEL", "")).strip()
         AI_MODEL = _m if _m in cb.APP_SETTINGS["BINANCE_AI_MODEL"][1] else "claude-sonnet-5-5"
+        AI_STYLE = "careful" if str(c.get("BINANCE_AI_STYLE", "")).strip().lower() == "careful" else "active"
 
         def _rng(k, d, lo, hi):                                                  # 범위 밖·잘못된 값은 기본값
             try:
@@ -2747,6 +2753,8 @@ class Engine:
             hit_tp = price >= p["tp"] if long_ else price <= p["tp"]
             hit_sl = price <= p["sl"] if long_ else price >= p["sl"]
             reason = "익절" if hit_tp else ("손절" if hit_sl else ("보유시간 초과" if time.time() >= p["deadline"] else None))
+            if reason == "손절" and p.get("ai") and fav > 0:
+                reason = "수익 지킴"                              # AI가 손절가를 이익 쪽으로 당겨 둔 자리에서 끝남
             if reason == "손절" and p.get("beMoved"):
                 reason = "본전 정리"                              # 본전 위로 올린 손절에 걸림 — 손절 관찰(넘침·재진입)에 섞이지 않게 따로 부름
             if not reason and DEEP_CUT_LIVE and p.get("live") and not p.get("ai") and p.get("dcPct") is not None:
@@ -3109,6 +3117,11 @@ class Engine:
                 log(f"[경고] {s} 위험 차단 정리 실패(거래소 보호 손절은 그대로): {str(e)[:120]}")
         left = [s for s in syms if s in self.state["positions"]]
         a.update({"guardAt": int(now * 1000), "guardN": 0, "eqHist": [[int(now), round(eq, 2)]]})   # 재개 뒤에는 지금 총자산부터 다시 잼
+        ev = {"at": int(now * 1000), "guard": True, "view": f"위험 차단 발동: 24시간 총자산 {peak:.1f} → {eq:.1f} USDT ({drop:.1f}%, 한도 -{AI_GUARD_PCT:g}%). 실보유를 모두 정리하고 멈춤",
+              "done": [{"do": "close", "symbol": s, "why": "위험 차단"} for s in syms if s not in left], "skipped": []}
+        for key, keep in (("log", 40), ("acts", 30)):
+            a.setdefault(key, []).append(ev)
+            del a[key][:-keep]
         ledger_append(f"binance_ai_{datetime.now(KST):%Y-%m}.jsonl",
                       {"v": 1, "at": int(now * 1000), "kind": "guard", "peak": round(peak, 2), "equity": round(eq, 2),
                        "dropPct": round(drop, 2), "limitPct": AI_GUARD_PCT, "closed": [s for s in syms if s not in left], "left": left})
@@ -3145,8 +3158,16 @@ class Engine:
             day = sum(qv) / max(1.0, len(qv) / 24)
             r = lambda n: (cur / c[-1 - n] - 1) * 100 if len(c) > n else 0.0
             px[s] = cur
-            rows.append(f"{s.replace('USDT', '')},{cur:.6g},{r(1):+.1f},{r(4):+.1f},{r(24):+.1f},{(cur / c[0] - 1) * 100:+.1f},"
-                        f"{(cur - lo) / (hi - lo) * 100 if hi > lo else 50:.0f},{sum(qv[-24:]) / day if day else 1:.1f},{fund.get(s, 0):+.3f}")
+            m15 = "-"                                            # 최근 15분봉 4개 + 지금 진행 중인 봉의 등락(%) — 짧은 흐름을 보라고
+            try:
+                c15 = [float(x[4]) for x in get("/fapi/v1/klines", {"symbol": s, "interval": "15m", "limit": 6})]
+                if len(c15) >= 6 and all(v > 0 for v in c15):
+                    m15 = "/".join(f"{(b / a - 1) * 100:+.1f}" for a, b in zip(c15[-6:-1], c15[-5:-1] + [cur]))
+            except Exception:
+                pass
+            rows.append(f"{s.replace('USDT', '')},{cur:.6g},{m15},{r(1):+.1f},{r(4):+.1f},{r(24):+.1f},{(cur / c[0] - 1) * 100:+.1f},"
+                        f"{(cur - lo) / (hi - lo) * 100 if hi > lo else 50:.0f},{(hi / lo - 1) * 100 if lo > 0 else 0:.1f},"
+                        f"{sum(qv[-24:]) / day if day else 1:.1f},{fund.get(s, 0):+.3f}")
             time.sleep(0.03)
         if not rows:
             return None
@@ -3161,6 +3182,9 @@ class Engine:
                         "pnlPct": round(g * 100, 2), "pnlUsdt": round(p.get("usdt", 0) * g, 2),
                         "heldHours": round((now * 1000 - p["at"]) / 3600000, 1), "by": "ai" if p.get("ai") else "rule",
                         "why": p.get("aiWhy") or p.get("desc", ""), "stopPx": p.get("stopPx")})
+            if p.get("ai") and (p.get("aiTp") or p.get("aiSl")):  # AI가 정한 익절·손절·남은 시간 — 엔진이 닿는 즉시 정리함
+                pos[-1].update({"tpPx": float(f"{p['tp']:.6g}") if p.get("aiTp") else None, "slPx": float(f"{p['sl']:.6g}"),
+                                "leftMin": max(0, round((p["deadline"] - now) / 60))})
         a = st.setdefault("ai", {})
         return {"at": datetime.now(KST).strftime("%Y-%m-%d %H:%M KST"), "equity": round(eq, 2), "available": round(avail, 2),
                 "drop24": a.get("drop24", 0.0), "paused": bool(st["guard"].get("paused")), "rows": rows, "px": px, "positions": pos,
@@ -3168,26 +3192,56 @@ class Engine:
                 "hist": (a.get("hist") or [])[-15:], "stat": a.get("stat") or {}, "notes": a.get("notes") or ""}
 
     def ai_prompt(self, snap):
-        system = (
-            "너는 바이낸스 USDⓈ-M 선물 계좌 하나를 맡은 자율 트레이더다. 사람은 개입하지 않는다. "
-            "아래 시세·계좌·네 지난 거래와 메모를 보고 진입·청산·관망을 스스로 정한다.\n"
-            "정해진 지표 규칙(볼린저밴드, 골든크로스 같은 틀)을 따를 필요는 없다. 무엇을 근거로 삼을지도 네가 정한다. "
-            "손실 중인 포지션을 더 들고 갈지 끊을지도 그때의 판단으로 정한다.\n"
-            "바꿀 수 없는 사실:\n"
-            "- 레버리지 1배·격리. 새 진입 금액의 합은 가용 증거금(available) 이내여야 한다.\n"
-            "- 종목당 포지션은 하나. 이미 든 종목에 더 넣을 수는 없다(늘리려면 정리 뒤 다시 진입).\n"
-            "- 시장가 주문이다. 수수료는 왕복 약 0.1%이고 체결 밀림이 더 있다. 잦은 매매는 그만큼 깎인다.\n"
-            f"- 진입마다 거래소 손절이 진입가 대비 -{AI_STOP_PCT:g}% 부근에 자동으로 걸린다. 그 전에 네가 정리할 수 있다.\n"
-            f"- 최근 24시간 총자산 최고점에서 {AI_GUARD_PCT:g}% 넘게 줄면 모든 포지션이 강제 정리되고, 사람이 다시 켤 때까지 멈춘다.\n"
-            f"- 다음 판단은 약 {AI_EVERY_MIN:g}분 뒤다. 그 사이에는 아무것도 할 수 없다.\n"
-            "- paused 가 true 이면 새 진입은 실행되지 않는다(정리는 된다).\n"
-            "- 아무것도 하지 않는 것도 정상적인 선택이다. 근거가 약하면 쉰다.\n"
-            "목표: 총자산을 지키면서 불린다.\n"
-            "notes 는 다음 판단 때 네가 다시 읽는 유일한 기억이다. 배운 것, 지금 보는 관점, 다음에 확인할 것을 2000자 안으로 전체를 다시 써라.\n"
-            "출력은 JSON 하나만 쓴다. 다른 글은 쓰지 않는다. 형식:\n"
-            '{"view":"지금 시장을 어떻게 보는지 2~3문장","actions":[{"do":"open","symbol":"BTCUSDT","side":"long","usdt":50,"why":"근거"},'
-            '{"do":"close","symbol":"ETHUSDT","why":"근거"}],"notes":"다음에 읽을 메모"}\n'
-            "actions 는 비워도 된다. side 는 long 또는 short. usdt 는 진입 금액(최소 10).")
+        head = ("너는 바이낸스 USDⓈ-M 선물 계좌 하나를 맡은 자율 트레이더다. 사람은 개입하지 않는다. "
+                "아래 시세·계좌·네 지난 거래와 메모를 보고 진입·청산·관망을 스스로 정한다.\n"
+                "정해진 지표 규칙(볼린저밴드, 골든크로스 같은 틀)을 따를 필요는 없다. 무엇을 근거로 삼을지도 네가 정한다. ")
+        facts = ("바꿀 수 없는 사실:\n"
+                 "- 레버리지 1배·격리. 새 진입 금액의 합은 가용 증거금(available) 이내여야 한다.\n"
+                 "- 종목당 포지션은 하나. 이미 든 종목에 더 넣을 수는 없다(늘리려면 정리 뒤 다시 진입).\n")
+        guard = (f"- 최근 24시간 총자산 최고점에서 {AI_GUARD_PCT:g}% 넘게 줄면 모든 포지션이 강제 정리되고, 사람이 다시 켤 때까지 멈춘다.\n"
+                 f"- 다음 판단은 약 {AI_EVERY_MIN:g}분 뒤다.\n"
+                 "- paused 가 true 이면 새 진입은 실행되지 않는다(정리는 된다).\n")
+        if AI_STYLE == "careful":
+            system = (
+                head + "손실 중인 포지션을 더 들고 갈지 끊을지도 그때의 판단으로 정한다.\n"
+                + facts +
+                "- 시장가 주문이다. 수수료는 왕복 약 0.1%이고 체결 밀림이 더 있다. 잦은 매매는 그만큼 깎인다.\n"
+                f"- 진입마다 거래소 손절이 진입가 대비 -{AI_STOP_PCT:g}% 부근에 자동으로 걸린다. 그 전에 네가 정리할 수 있다.\n"
+                + guard +
+                "- 아무것도 하지 않는 것도 정상적인 선택이다. 근거가 약하면 쉰다.\n"
+                "목표: 총자산을 지키면서 불린다.\n"
+                "notes 는 다음 판단 때 네가 다시 읽는 유일한 기억이다. 배운 것, 지금 보는 관점, 다음에 확인할 것을 2000자 안으로 전체를 다시 써라.\n"
+                "출력은 JSON 하나만 쓴다. 다른 글은 쓰지 않는다. 형식:\n"
+                '{"view":"지금 시장을 어떻게 보는지 2~3문장","actions":[{"do":"open","symbol":"BTCUSDT","side":"long","usdt":50,"why":"근거"},'
+                '{"do":"close","symbol":"ETHUSDT","why":"근거"}],"notes":"다음에 읽을 메모"}\n'
+                "actions 는 비워도 된다. side 는 long 또는 short. usdt 는 진입 금액(최소 10).")
+        else:
+            system = (
+                head + "통한 것과 안 통한 것을 네 거래 결과로 확인하면서 방식을 스스로 고쳐 나간다.\n"
+                "계좌 주인이 정한 운용 방침: 공격적으로 운용해 작은 수익을 여러 번 쌓는다.\n"
+                "- 큰 움직임이나 완벽한 근거를 기다리며 쉬지 않는다. 매 판단마다 표 전체를 훑어, 앞으로 15분~몇 시간 안에 움직일 가능성이 가장 높아 보이는 자리를 골라 진입한다.\n"
+                "- 가용 증거금이 많이 남아 있는데 아무것도 하지 않는 것은 방침에 어긋난다. 들어갈 자리가 정말 하나도 없다고 볼 때만 쉬고, 그 이유를 view 에 구체적으로 쓴다.\n"
+                "- 진입할 때 tp(익절 폭 %), sl(손절 폭 %), holdMin(최대 보유 시간, 분)을 함께 정한다. 엔진이 약 20초마다 가격을 보고 tp·sl 에 닿거나 holdMin 이 지나면 바로 정리한다. 다음 판단을 기다리지 않는다.\n"
+                "- tp 는 작게 잡아 자주 챙긴다. 다만 수수료와 체결 밀림이 왕복 약 0.15%이므로 그보다 충분히 커야 남는다. 종목의 최근 15분봉 움직임과 24시간 변동폭에 맞춰 정한다.\n"
+                "- 여러 종목에 나눠 들어간다. 한 건의 손절이 총자산을 크게 흔들지 않게 금액과 sl 을 정하고, 롱이나 숏 한쪽으로만 쏠리지 않는지 본다.\n"
+                "- 생각과 다르게 가면 미련 없이 끊고 다음 자리로 간다. 이익 중인 포지션은 set 으로 손절가를 당겨 수익을 지키거나 익절가를 바꿀 수 있다.\n"
+                "- 방금 손절로 끝난 종목에 같은 근거로 곧바로 다시 들어가지 않는다.\n"
+                + facts +
+                "- 시장가 주문이다.\n"
+                f"- tp 는 {AI_TP_RANGE[0]:g}~{AI_TP_RANGE[1]:g}, sl 은 {AI_SL_MIN:g}~{AI_STOP_PCT:g}, holdMin 은 {AI_HOLD_MIN}분 이상이어야 한다. "
+                f"sl 을 주지 않으면 -{AI_STOP_PCT:g}%에 걸리고, tp·holdMin 을 주지 않으면 네가 직접 정리할 때까지 둔다. 거래소에도 sl 보다 조금 바깥에 손절이 자동으로 걸린다.\n"
+                "- set 은 네가 연 포지션(by=ai)에만 쓸 수 있다. tpPx·slPx 는 가격이다. slPx 는 지금 가격보다 불리한 쪽(롱이면 아래, 숏이면 위), tpPx 는 유리한 쪽이어야 한다.\n"
+                "- by=rule 포지션은 예전 규칙 엔진이 연 것으로 자기 익절·손절이 따로 걸려 있다. 정리는 네가 할 수 있다.\n"
+                + guard +
+                "목표: 총자산을 불린다. 작은 수익을 자주 쌓되 강제 정리에는 걸리지 않게 한다.\n"
+                "notes 는 다음 판단 때 네가 다시 읽는 유일한 기억이다. 네 거래 결과에서 배운 것(어떤 자리와 tp·sl 이 통했고 무엇이 안 통했는지), 지금 보는 관점, 다음에 확인할 것을 2000자 안으로 전체를 다시 써라. "
+                "피할 종목 목록만 늘리지 말고 다음에 노릴 자리를 적어라.\n"
+                "출력은 JSON 하나만 쓴다. 다른 글은 쓰지 않는다. 형식:\n"
+                '{"view":"지금 시장을 어떻게 보고 무엇을 노리는지 2~3문장","actions":['
+                '{"do":"open","symbol":"BTCUSDT","side":"long","usdt":50,"tp":0.8,"sl":1.0,"holdMin":120,"why":"근거"},'
+                '{"do":"set","symbol":"ETHUSDT","tpPx":2600,"slPx":2520,"why":"근거"},'
+                '{"do":"close","symbol":"SOLUSDT","why":"근거"}],"notes":"다음에 읽을 메모"}\n'
+                "side 는 long 또는 short. usdt 는 진입 금액(최소 10).")
         user = (
             f"시각: {snap['at']}\n계좌: 총자산 {snap['equity']} USDT · 가용 증거금 {snap['available']} USDT · "
             f"24시간 최고점 대비 {snap['drop24']:+.2f}% · paused={str(snap['paused']).lower()}\n\n"
@@ -3198,7 +3252,8 @@ class Engine:
             "네 메모(지난 판단 때 남긴 것):\n" + (snap["notes"] or "아직 없음") + "\n\n"
             "새로 진입할 수 있는 종목: 표에 있는 종목 중 " + (", ".join(s.replace("USDT", "") for s in snap["px"] if s not in set(snap.get("tradable") or snap["px"])) or "없음")
             + " 을(를) 뺀 전부(뺀 종목은 흐름 참고용)\n"
-            "시세 표 — 종목(USDT 선물),현재가,1시간%,4시간%,24시간%,7일%,24시간 고저 안 위치(0=저점·100=고점),24시간 거래대금÷7일 하루 평균,직전 펀딩비%\n"
+            "시세 표 — 종목(USDT 선물),현재가,최근 15분봉 등락%(오래된 것→지금, 마지막은 진행 중인 봉),1시간%,4시간%,24시간%,7일%,"
+            "24시간 고저 안 위치(0=저점·100=고점),24시간 변동폭%,24시간 거래대금÷7일 하루 평균,직전 펀딩비%\n"
             + "\n".join(snap["rows"]))
         return system, user
 
@@ -3225,8 +3280,17 @@ class Engine:
             raise RuntimeError("AI 답 형식이 다름")
         return out
 
-    def ai_open(self, sym, side, usdt, px, why):
-        """AI 진입: 시장가 + 거래소 보호 손절(진입가 대비 -AI_STOP_PCT%, 그 바깥 여유폭). 익절·보유 시간은 AI가 다음 판단 때 정함"""
+    def ai_open(self, sym, side, usdt, px, why, tp=None, sl=None, hold=None):
+        """AI 진입: 시장가 + 거래소 보호 손절. tp·sl(%)·hold(분)는 AI가 정한 값이고 범위 안이면 엔진이 닿는 즉시 정리(manage).
+        안 주거나 범위 밖이면: 손절 -AI_STOP_PCT%, 익절선·시간 제한 없이 AI가 다음 판단 때 정함"""
+        def _num(v, lo, hi):
+            try:
+                v = float(v)
+            except (TypeError, ValueError):
+                return None
+            return v if lo <= v <= hi else None
+        tp, hold = _num(tp, *AI_TP_RANGE), _num(hold, AI_HOLD_MIN, AI_MAX_HOLD_DAYS * 1440)
+        sl = _num(sl, AI_SL_MIN, AI_STOP_PCT) or AI_STOP_PCT
         long_ = side == "long"
         if not self.live.filters:
             self.live.sync()
@@ -3241,13 +3305,16 @@ class Engine:
         avg, filled = self.live.market(sym, "BUY" if long_ else "SELL", qty)
         if filled <= 0 or avg <= 0:
             return 0.0, "체결 확인 실패"
-        sl = avg * (1 - AI_STOP_PCT / 100) if long_ else avg * (1 + AI_STOP_PCT / 100)
-        p = {"side": side, "entry": avg, "tp": avg * 1000 if long_ else avg / 1000, "sl": sl, "usdt": filled * avg, "qty": filled,
-             "live": True, "ai": True, "at": int(time.time() * 1000), "deadline": int(time.time()) + AI_MAX_HOLD_DAYS * 86400,
-             "rid": None, "desc": "AI 판단: " + why[:80], "aiWhy": why[:300], "maxFav": 0.0, "sigPx": px}
+        sl_px = avg * (1 - sl / 100) if long_ else avg * (1 + sl / 100)
+        tp_px = (avg * (1 + tp / 100) if long_ else avg * (1 - tp / 100)) if tp else (avg * 1000 if long_ else avg / 1000)
+        plan = " / ".join(x for x in (f"익절+{tp:g}%" if tp else "", f"손절-{sl:g}%", f"최대{hold:g}분" if hold else "") if x)
+        p = {"side": side, "entry": avg, "tp": tp_px, "sl": sl_px, "usdt": filled * avg, "qty": filled,
+             "live": True, "ai": True, "at": int(time.time() * 1000),
+             "deadline": int(time.time() + hold * 60) if hold else int(time.time()) + AI_MAX_HOLD_DAYS * 86400,
+             "rid": None, "desc": f"AI 판단 / {plan}: " + why[:80], "aiWhy": why[:300], "aiTp": tp, "aiSl": sl, "maxFav": 0.0, "sigPx": px}
         self.state["positions"][sym] = p
         save_state(self.state)
-        log(f"★[실주문 진입] {sym} {'롱' if long_ else '숏'} {filled} ({filled * avg:.1f} USDT · AI 판단) @ {avg:.6g} · 바깥 손절 {sl:.6g} · {why[:120]}")
+        log(f"★[실주문 진입] {sym} {'롱' if long_ else '숏'} {filled} ({filled * avg:.1f} USDT · AI 판단) @ {avg:.6g} · {plan} · {why[:120]}")
         try:
             self.mkt_mark(sym)                                   # 기록 전용: 진입 때 시장 지표
         except Exception:
@@ -3275,6 +3342,35 @@ class Engine:
             p["aiOut"] = why
             self.close_live(sym, snap["px"].get(sym) or p["entry"], "AI 정리", record=False)
             (skipped if sym in st["positions"] else done).append({"do": "close", "symbol": sym, "why": why if sym not in st["positions"] else "정리 주문 실패"})
+        for x in acts[:30]:                                      # 익절가·손절가 바꾸기: AI가 연 실보유만, 엔진 쪽 기준만 바꿈(거래소 손절은 처음 자리에 그대로 = 더 바깥 안전판)
+            if not isinstance(x, dict) or x.get("do") != "set":
+                continue
+            sym, why = str(x.get("symbol") or "").upper(), str(x.get("why") or "")[:200]
+            if not sym.endswith("USDT"):
+                sym += "USDT"
+            p, cur = st["positions"].get(sym), snap["px"].get(sym)
+            if not p or not p.get("live") or not p.get("ai") or not cur:
+                skipped.append({"do": "set", "symbol": sym, "why": "AI가 연 실보유 없음"})
+                continue
+            long_, ch = p["side"] == "long", {}
+
+            def _px(k):
+                try:
+                    v = float(x.get(k))
+                except (TypeError, ValueError):
+                    return None
+                return v if v > 0 else None
+            tpx, slx = _px("tpPx"), _px("slPx")
+            if tpx and (tpx > cur if long_ else tpx < cur):
+                p["tp"], p["aiTp"], ch["tpPx"] = tpx, round(abs(tpx / p["entry"] - 1) * 100, 2), tpx
+            lim = p.get("stopPx")                                # 거래소 손절보다 바깥으로는 못 보냄
+            if slx and (slx < cur if long_ else slx > cur) and (not lim or (slx >= lim if long_ else slx <= lim)):
+                p["sl"], p["aiSl"], ch["slPx"] = slx, round((1 - slx / p["entry"] if long_ else slx / p["entry"] - 1) * 100, 2), slx
+            if ch:
+                done.append({"do": "set", "symbol": sym, **ch, "why": why})
+                log(f"[AI 판단] {sym} 기준 변경 {ch} · {why[:120]}")
+            else:
+                skipped.append({"do": "set", "symbol": sym, "why": "가격 값이 맞지 않음(익절가는 유리한 쪽, 손절가는 불리한 쪽·거래소 손절 안쪽)"})
         left = max(0.0, float(snap["available"]) * 0.97)
         for x in acts[:30]:
             if not isinstance(x, dict) or x.get("do") != "open":
@@ -3299,18 +3395,27 @@ class Engine:
                 skipped.append({"do": "open", "symbol": sym, "why": bad})
                 continue
             try:
-                got, err = self.ai_open(sym, side, usdt, snap["px"][sym], why)
+                got, err = self.ai_open(sym, side, usdt, snap["px"][sym], why, x.get("tp"), x.get("sl"), x.get("holdMin"))
             except Exception as e:
                 got, err = 0.0, ("증거금 부족" if "-2019" in str(e) else f"주문 오류: {str(e)[:80]}")
             if got:
                 left = max(0.0, left - got)
-                done.append({"do": "open", "symbol": sym, "side": side, "usdt": round(got, 1), "why": why})
+                np_ = st["positions"].get(sym) or {}
+                done.append({"do": "open", "symbol": sym, "side": side, "usdt": round(got, 1),
+                             **({"tp": np_["aiTp"]} if np_.get("aiTp") else {}), **({"sl": np_["aiSl"]} if np_.get("aiSl") else {}), "why": why})
             else:
                 skipped.append({"do": "open", "symbol": sym, "why": err})
         if isinstance(out.get("notes"), str) and out["notes"].strip():
             a["notes"] = out["notes"].strip()[:2000]
         view = str(out.get("view") or "")[:600]
         a["last"] = {"at": int(time.time() * 1000), "view": view, "done": done, "skipped": skipped}
+        lg = a.setdefault("log", [])                             # 화면의 '판단 기록'용: 최근 판단 40개
+        lg.append(a["last"])
+        del lg[:-40]
+        if done:                                                 # 실제로 사고판 판단은 따로 30개까지 더 오래 둠(관망에 밀려나지 않게)
+            ac = a.setdefault("acts", [])
+            ac.append(a["last"])
+            del ac[:-30]
         a.pop("err", None)
         log(f"[AI 판단] {view[:200]} · 실행 {len(done)}건" + (f" · 실행 안 함 {len(skipped)}건" if skipped else ""))
         ledger_append(f"binance_ai_{datetime.now(KST):%Y-%m}.jsonl",
@@ -3352,10 +3457,12 @@ class Engine:
     def ai_view(self):
         a = self.state.get("ai") or {}
         return {"mode": bool(AI_MODE), "on": self.ai_on(), "key": bool(self.cfg.get("ANTHROPIC_API_KEY")), "model": AI_MODEL,
+                "style": AI_STYLE,
                 "everyMin": AI_EVERY_MIN, "guardPct": AI_GUARD_PCT, "stopPct": AI_STOP_PCT, "lastAt": int(a.get("lastAt", 0) * 1000),
                 "last": a.get("last") or {}, "drop24": a.get("drop24"), "peak24": a.get("peak24"), "guardAt": a.get("guardAt") or 0,
-                "stat": a.get("stat") or {}, "tok": a.get("tok") or {}, "err": a.get("err") or {}, "notes": (a.get("notes") or "")[:800],
-                "hist": (a.get("hist") or [])[-10:]}
+                "stat": a.get("stat") or {}, "tok": a.get("tok") or {}, "err": a.get("err") or {}, "notes": (a.get("notes") or "")[:2000],
+                "log": (a.get("log") or [])[-16:], "acts": (a.get("acts") or [])[-20:],
+                "hist": (a.get("hist") or [])[-20:]}
 
     def stop_risk(self, px):
         """보고용(매매엔 안 씀): 지금 실보유가 모두 보호 손절에 걸리면 얼마를 잃는지, 오늘 손실 한도 안에 드는지.
@@ -3502,7 +3609,7 @@ class Engine:
                         "pnlPct": pct, "at": p["at"], "deadline": p["deadline"] * 1000, "desc": p["desc"],
                         "stopPx": p.get("stopPx"), "p": p.get("p"), "fundPct": p.get("fundPct"),
                         "usdt": round(float(p.get("usdt") or 0), 2), "maxFav": round(p.get("maxFav", 0.0), 2),
-                        "beMoved": bool(p.get("beMoved")), "ai": bool(p.get("ai"))})
+                        "beMoved": bool(p.get("beMoved")), "ai": bool(p.get("ai")), "aiTp": p.get("aiTp")})
         g, evo, now = self.state["guard"], self.state["evo"], time.time()
         ll = self.live_day()
         rest = max(g.get("restUntil", 0), g.get("blockUntil", 0))
