@@ -105,7 +105,7 @@ class AiTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.keep = (cb.REPORT_DIR, bb.get, bb.time, bb.save_state, bb.LOG_FILE, bb.requests, bb.prices,
-                     bb.AI_MODE, bb.AI_EVERY_MIN, bb.AI_GUARD_PCT, bb.AI_STOP_PCT)
+                     bb.AI_MODE, bb.AI_EVERY_MIN, bb.AI_GUARD_PCT, bb.AI_STOP_PCT, bb.AI_STYLE)
         cb.REPORT_DIR = os.path.join(self.tmp.name, "report")
         bb.LOG_FILE = os.path.join(self.tmp.name, "binance.log")
         bb.save_state = lambda s: None
@@ -141,7 +141,7 @@ class AiTest(unittest.TestCase):
 
     def tearDown(self):
         (cb.REPORT_DIR, bb.get, bb.time, bb.save_state, bb.LOG_FILE, bb.requests, bb.prices,
-         bb.AI_MODE, bb.AI_EVERY_MIN, bb.AI_GUARD_PCT, bb.AI_STOP_PCT) = self.keep
+         bb.AI_MODE, bb.AI_EVERY_MIN, bb.AI_GUARD_PCT, bb.AI_STOP_PCT, bb.AI_STYLE) = self.keep
         self.tmp.cleanup()
 
     def snap(self, o, equity=1000.0, avail=600.0, upnl=0.0):
@@ -225,6 +225,85 @@ class AiTest(unittest.TestCase):
         self.assertEqual(st["ai"]["log"][-1]["view"], "관망 59")
         self.assertEqual([x["view"] for x in st["ai"]["acts"]], ["진입"])   # 사고판 판단은 따로 남아 있음
         self.assertEqual(len(o.ai_view()["log"]), 16)
+
+    def test_ai_sets_tp_sl_hold_and_bad_values_fall_back(self):
+        st = base_state()
+        o = engine(st)
+        self.snap(o)
+        self.answer = {"view": "두 자리", "actions": [
+            {"do": "open", "symbol": "AAAUSDT", "side": "long", "usdt": 50, "tp": 0.8, "sl": 1.2, "holdMin": 90, "why": "짧게"},
+            {"do": "open", "symbol": "BBBUSDT", "side": "short", "usdt": 50, "tp": 0.05, "sl": 40, "holdMin": 3, "why": "범위 밖 값"}]}
+        o.ai_tick()
+        a, b = st["positions"]["AAAUSDT"], st["positions"]["BBBUSDT"]
+        self.assertAlmostEqual(a["tp"], 10.0 * 1.008)
+        self.assertAlmostEqual(a["sl"], 10.0 * 0.988)
+        self.assertEqual(a["deadline"], int(self.clock.time() + 90 * 60))
+        self.assertIn("익절+0.8% / 손절-1.2% / 최대90분", a["desc"])
+        self.assertAlmostEqual(dict((s, t) for s, _, t in o.live.stops)["AAAUSDT"], 10.0 * (1 - 0.017), places=5)   # 거래소 손절 = 1.2% + 여유 0.5%p
+        self.assertLess(b["tp"], 1)                                # 범위 밖 익절 → 익절선 없음(AI가 직접 정리)
+        self.assertAlmostEqual(b["sl"], 20.0 * 1.10)               # 범위 밖 손절 → 설정의 바깥 손절 10%
+        self.assertGreater(b["deadline"], self.clock.time() + 29 * 86400)
+        d = st["ai"]["last"]["done"]
+        self.assertEqual((d[0]["tp"], d[0]["sl"]), (0.8, 1.2))
+        self.assertNotIn("tp", d[1])
+        self.snap(o)
+        pos = {x["symbol"]: x for x in o.ai_snapshot()["positions"]}
+        self.assertAlmostEqual(pos["AAAUSDT"]["tpPx"], 10.08)
+        self.assertEqual(pos["AAAUSDT"]["leftMin"], 90)
+        self.assertIsNone(pos["BBBUSDT"]["tpPx"])
+
+    def test_set_changes_only_ai_positions_and_only_sane_prices(self):
+        st = base_state()
+        o = engine(st)
+        self.snap(o)
+        self.answer = {"view": "", "actions": [{"do": "open", "symbol": "AAAUSDT", "side": "long", "usdt": 50, "tp": 2, "sl": 2, "why": "x"}]}
+        o.ai_tick()
+        st["positions"]["BBBUSDT"] = {"side": "short", "entry": 20.0, "tp": 19.4, "sl": 21.0, "usdt": 50.0, "qty": 2.5, "live": True,
+                                      "at": int(self.clock.time() * 1000), "deadline": 9e12, "rid": "r", "desc": "규칙"}
+        PX["AAAUSDT"] = 10.1                                       # 롱이 +1% 이익 중
+        try:
+            self.clock.t += 3600
+            self.snap(o)
+            self.answer = {"view": "", "actions": [
+                {"do": "set", "symbol": "AAAUSDT", "tpPx": 10.15, "slPx": 10.03, "why": "수익 지키기"},
+                {"do": "set", "symbol": "BBBUSDT", "tpPx": 19.9, "why": "규칙 포지션은 안 됨"}]}
+            o.ai_tick()
+            a = st["positions"]["AAAUSDT"]
+            self.assertEqual((a["tp"], a["sl"]), (10.15, 10.03))       # 손절가가 진입가 위 = 수익 지킴
+            self.assertEqual(st["positions"]["BBBUSDT"]["tp"], 19.4)
+            self.assertEqual(st["ai"]["last"]["done"][0]["do"], "set")
+            self.assertEqual(st["ai"]["last"]["skipped"][0]["why"], "AI가 연 실보유 없음")
+            self.assertEqual(len(o.live.stops), 1)                     # 거래소 손절은 처음 자리 그대로
+            self.clock.t += 3600
+            self.snap(o)
+            self.answer = {"view": "", "actions": [
+                {"do": "set", "symbol": "AAAUSDT", "tpPx": 9.9, "slPx": 10.5, "why": "방향이 틀린 값"},
+                {"do": "set", "symbol": "AAAUSDT", "slPx": 5.0, "why": "거래소 손절보다 바깥"}]}
+            o.ai_tick()
+            self.assertEqual((a["tp"], a["sl"]), (10.15, 10.03))
+            self.assertEqual(len(st["ai"]["last"]["skipped"]), 2)
+        finally:
+            PX["AAAUSDT"] = 10.0
+
+    def test_style_changes_the_instructions_and_table_has_15m_flow(self):
+        o = engine(base_state())
+        self.snap(o)
+        snap = o.ai_snapshot()
+        row = [r for r in snap["rows"] if r.startswith("AAA,")][0].split(",")
+        self.assertEqual(len(row), 11)
+        self.assertEqual(len(row[2].split("/")), 5)                # 15분봉 4개 + 진행 중인 봉
+        bb.AI_STYLE = "active"
+        sys_a, user = o.ai_prompt(snap)
+        self.assertIn("작은 수익을 여러 번", sys_a)
+        self.assertIn('"tp":0.8', sys_a)
+        self.assertNotIn("근거가 약하면 쉰다", sys_a)
+        self.assertIn("5%", sys_a)                                 # 위험 차단은 그대로 알림
+        self.assertIn("최근 15분봉", user)
+        bb.AI_STYLE = "careful"
+        sys_c, _ = o.ai_prompt(snap)
+        self.assertIn("근거가 약하면 쉰다", sys_c)
+        self.assertNotIn("작은 수익을 여러 번", sys_c)
+        self.assertEqual(o.ai_view()["style"], "careful")
 
     def test_bad_actions_are_not_executed(self):
         st = base_state()
