@@ -3109,6 +3109,11 @@ class Engine:
                 log(f"[경고] {s} 위험 차단 정리 실패(거래소 보호 손절은 그대로): {str(e)[:120]}")
         left = [s for s in syms if s in self.state["positions"]]
         a.update({"guardAt": int(now * 1000), "guardN": 0, "eqHist": [[int(now), round(eq, 2)]]})   # 재개 뒤에는 지금 총자산부터 다시 잼
+        ev = {"at": int(now * 1000), "guard": True, "view": f"위험 차단 발동: 24시간 총자산 {peak:.1f} → {eq:.1f} USDT ({drop:.1f}%, 한도 -{AI_GUARD_PCT:g}%). 실보유를 모두 정리하고 멈춤",
+              "done": [{"do": "close", "symbol": s, "why": "위험 차단"} for s in syms if s not in left], "skipped": []}
+        for key, keep in (("log", 40), ("acts", 30)):
+            a.setdefault(key, []).append(ev)
+            del a[key][:-keep]
         ledger_append(f"binance_ai_{datetime.now(KST):%Y-%m}.jsonl",
                       {"v": 1, "at": int(now * 1000), "kind": "guard", "peak": round(peak, 2), "equity": round(eq, 2),
                        "dropPct": round(drop, 2), "limitPct": AI_GUARD_PCT, "closed": [s for s in syms if s not in left], "left": left})
@@ -3311,6 +3316,13 @@ class Engine:
             a["notes"] = out["notes"].strip()[:2000]
         view = str(out.get("view") or "")[:600]
         a["last"] = {"at": int(time.time() * 1000), "view": view, "done": done, "skipped": skipped}
+        lg = a.setdefault("log", [])                             # 화면의 '판단 기록'용: 최근 판단 40개
+        lg.append(a["last"])
+        del lg[:-40]
+        if done:                                                 # 실제로 사고판 판단은 따로 30개까지 더 오래 둠(관망에 밀려나지 않게)
+            ac = a.setdefault("acts", [])
+            ac.append(a["last"])
+            del ac[:-30]
         a.pop("err", None)
         log(f"[AI 판단] {view[:200]} · 실행 {len(done)}건" + (f" · 실행 안 함 {len(skipped)}건" if skipped else ""))
         ledger_append(f"binance_ai_{datetime.now(KST):%Y-%m}.jsonl",
@@ -3354,7 +3366,8 @@ class Engine:
         return {"mode": bool(AI_MODE), "on": self.ai_on(), "key": bool(self.cfg.get("ANTHROPIC_API_KEY")), "model": AI_MODEL,
                 "everyMin": AI_EVERY_MIN, "guardPct": AI_GUARD_PCT, "stopPct": AI_STOP_PCT, "lastAt": int(a.get("lastAt", 0) * 1000),
                 "last": a.get("last") or {}, "drop24": a.get("drop24"), "peak24": a.get("peak24"), "guardAt": a.get("guardAt") or 0,
-                "stat": a.get("stat") or {}, "tok": a.get("tok") or {}, "err": a.get("err") or {}, "notes": (a.get("notes") or "")[:800],
+                "stat": a.get("stat") or {}, "tok": a.get("tok") or {}, "err": a.get("err") or {}, "notes": (a.get("notes") or "")[:2000],
+                "log": (a.get("log") or [])[-16:], "acts": (a.get("acts") or [])[-20:],
                 "hist": (a.get("hist") or [])[-10:]}
 
     def stop_risk(self, px):

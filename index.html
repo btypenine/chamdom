@@ -235,6 +235,14 @@ dialog.sheet { border: 1px solid var(--line); border-radius: 18px; padding: 0; b
 dialog.sheet::backdrop { background: rgb(5 12 20 / .55); }
 .sheet-in { padding: 18px; display: flex; flex-direction: column; gap: 12px; overflow: auto; max-height: calc(var(--sheet-max, calc(100dvh - 32px)) - 2px); }
 .sheet-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.ai-log { display: flex; flex-direction: column; gap: 10px; font-size: 14px; line-height: 1.5; }
+.ai-log h4 { margin: 6px 0 0; font-size: 13px; color: var(--muted); font-weight: 700; }
+.ai-item { border: 1px solid var(--line); border-radius: 12px; padding: 9px 12px; }
+.ai-item .when { font-size: 12.5px; color: var(--muted); font-weight: 650; }
+.ai-item .act { margin-top: 4px; padding-left: 10px; border-left: 3px solid var(--line); }
+.ai-item .act b { font-weight: 750; }
+.ai-item .skip { margin-top: 4px; font-size: 12.5px; color: var(--muted); }
+.ai-memo { white-space: pre-wrap; border: 1px dashed var(--line); border-radius: 12px; padding: 9px 12px; }
 .sheet-head .btn-text { font-size: 15px; padding: 2px 6px; white-space: nowrap; flex: none; }
 .confirm-body { font-size: 15px; display: grid; gap: 8px; text-wrap: pretty; }
 .confirm-body ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
@@ -459,6 +467,12 @@ dialog.sheet::backdrop { background: rgb(5 12 20 / .55); }
   </div>
 </dialog>
 
+<dialog class="sheet" id="aiSheet" aria-labelledby="aiTitle">
+  <div class="sheet-in">
+    <div class="sheet-head"><h3 id="aiTitle">AI 판단 기록</h3><button class="btn-text" type="button" data-close>닫기</button></div>
+    <div id="aiLogBody" class="ai-log"></div>
+  </div>
+</dialog>
 <dialog class="sheet" id="nickSheet" aria-labelledby="nickTitle">
   <form class="sheet-in" method="dialog" id="nickForm">
     <div class="sheet-head"><h3 id="nickTitle">닉네임 바꾸기</h3><button class="btn-text" type="button" data-close>닫기</button></div>
@@ -638,7 +652,8 @@ function renderNotes(b, st) {
         : `<b>AI 판단 방식이 켜져 있지만 시작하지 못함.</b> ${ai.key ? "실주문이 꺼져 있습니다." : "참돔 PC 설정 파일에 ANTHROPIC_API_KEY 가 없습니다."} 그동안은 기존 규칙 방식으로 돕니다.`;
       const body = last.at ? `<br>${hm(last.at)} 판단: ${escapeHtml(last.view || "")}${acts ? "<br>실행: " + escapeHtml(acts) : "<br>실행: 없음(관망)"}${(last.skipped || []).length ? ` · 실행 안 함 ${(last.skipped || []).length}건` : ""}` : (ai.on ? "<br>첫 판단을 기다리는 중입니다." : "");
       const tail = `${sa.n ? `<br>AI 거래 ${sa.n}회 · 익절 ${sa.wins}회 · ${sg(sa.pnlUsdt)} USDT` : ""}${tk.calls ? `<br>AI 호출 ${tk.calls}회 · 입력 ${Math.round((tk.in || 0) / 1000)}천 · 출력 ${Math.round((tk.out || 0) / 1000)}천 토큰` : ""}${(ai.err || {}).what ? `<br>최근 문제(${hm(ai.err.at)}): ${escapeHtml(ai.err.what)}` : ""}`;
-      box.append(note(ai.on ? "info" : "warn", head + body + tail));
+      const lb = el("button", "", "판단 기록"); lb.addEventListener("click", () => openAiLog(ai));
+      box.append(note(ai.on ? "info" : "warn", head + body + tail, (ai.log || []).length || (ai.acts || []).length || ai.notes ? lb : null));
     }
     if (g.restUntil && g.restKind === "streak") { const bt = el("button", "", "지금 재개"); bt.addEventListener("click", () => ask("resume")); bt.disabled = !canCmd; box.append(note("", `<b>연속 ${g.streakMax || 3}번 손실로 쉬는 중</b> · ${until(g.restUntil)}. 새 실주문만 쉬고, 들고 있는 포지션은 그대로 관리합니다.`, canCmd ? bt : null)); }
     if (g.restUntil && g.restKind === "block") box.append(note("stop", `<b>거래소 보호 손절을 못 걸어 쉬는 중</b> · ${until(g.restUntil)}. 안전을 위해 시간이 지나야 풀립니다.`));
@@ -654,6 +669,24 @@ function renderNotes(b, st) {
     if ((b.readLimitedUntil || 0) > Date.now()) box.append(note("", `<b>웹페이지 읽기 한도 초과.</b> 버튼·설정이 ${hm(b.readLimitedUntil)} 이후에 전달될 수 있습니다. 급하면 바이낸스 앱을 쓰세요.`));
     if (!canCmd) box.append(note("info", `엔진이 새 버전을 받는 중입니다. 대응 버튼은 10분 안에 켜집니다.`));
   }
+}
+/* AI 판단 기록: 엔진이 올린 최근 판단(ai.log)·실행한 판단(ai.acts)·AI 메모(ai.notes)를 읽기만 함 */
+function aiWhen(ms) { const d = new Date(ms), t = new Date(); return (d.toDateString() === t.toDateString() ? "" : `${d.getMonth() + 1}/${d.getDate()} `) + hm(ms); }
+function aiItem(x) {
+  const done = x.done || [], skip = x.skipped || [];
+  const acts = done.map((a) => `<div class="act"><b>${a.do === "open" ? `${sideKo(a.side)} ${sym(a.symbol)} ${a.usdt} USDT 진입` : `${sym(a.symbol)} 정리`}</b>${a.why ? "<br>" + escapeHtml(a.why) : ""}</div>`).join("");
+  const skips = skip.length ? `<div class="skip">실행 안 함: ${skip.map((a) => `${escapeHtml(sym(a.symbol || ""))} ${a.do === "open" ? "진입" : "정리"}(${escapeHtml(a.why || "")})`).join(" · ")}</div>` : "";
+  return `<div class="ai-item"><div class="when">${aiWhen(x.at)}${x.guard ? " · 위험 차단" : done.length ? "" : " · 관망"}</div><div>${escapeHtml(x.view || "")}</div>${acts}${skips}</div>`;
+}
+function openAiLog(ai) {
+  const acts = (ai.acts || []).slice().reverse(), log = (ai.log || []).slice().reverse(), sa = ai.stat || {};
+  $("aiLogBody").innerHTML =
+    `<div class="sub">AI가 ${ai.everyMin}분마다 남긴 판단입니다. 맨 위가 가장 최근입니다.${sa.n ? ` 지금까지 AI 거래 ${sa.n}회 · 익절 ${sa.wins}회 · ${sg(sa.pnlUsdt)} USDT` : ""}</div>`
+    + `<h4>실제로 사고판 판단 (최근 ${acts.length}건)</h4>` + (acts.length ? acts.map(aiItem).join("") : `<div class="sub">아직 없음</div>`)
+    + `<h4>최근 판단 (관망 포함 ${log.length}건)</h4>` + (log.length ? log.map(aiItem).join("") : `<div class="sub">아직 없음</div>`)
+    + `<h4>AI 메모 (다음 판단 때 AI가 다시 읽는 기억)</h4><div class="ai-memo">${escapeHtml(ai.notes || "아직 없음")}</div>`
+    + `<div class="sub">전체 기록은 참돔 PC 보고서 폴더의 binance_ai_연-월.jsonl 에 남습니다.</div>`;
+  openSheet($("aiSheet"));
 }
 function escapeHtml(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
 

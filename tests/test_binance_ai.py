@@ -203,6 +203,28 @@ class AiTest(unittest.TestCase):
         self.assertEqual([x["do"] for x in row["done"]], ["close", "open"])
         o.ai_tick()                                               # 간격 안에는 다시 부르지 않음
         self.assertEqual(len(self.posts), 1)
+        self.assertEqual(st["ai"]["log"][-1], st["ai"]["last"])   # 화면의 '판단 기록'에 남음
+        self.assertEqual(len(st["ai"]["acts"]), 1)
+        v = o.ai_view()
+        self.assertEqual(v["log"][-1]["done"][1]["why"], "돌파")
+        self.assertEqual(v["acts"][-1]["view"], "A 강세")
+        self.assertEqual(v["notes"], "A를 본다")
+
+    def test_watch_only_decisions_do_not_push_out_trades(self):
+        st = base_state()
+        o = engine(st)
+        self.snap(o)
+        self.answer = {"view": "진입", "actions": [{"do": "open", "symbol": "AAAUSDT", "side": "long", "usdt": 50, "why": "근거"}]}
+        o.ai_tick()
+        for i in range(60):                                       # 그 뒤 관망만 60번
+            self.clock.t += 3600
+            self.snap(o)
+            self.answer = {"view": f"관망 {i}", "actions": []}
+            o.ai_tick()
+        self.assertEqual(len(st["ai"]["log"]), 40)                # 최근 판단은 40개까지만
+        self.assertEqual(st["ai"]["log"][-1]["view"], "관망 59")
+        self.assertEqual([x["view"] for x in st["ai"]["acts"]], ["진입"])   # 사고판 판단은 따로 남아 있음
+        self.assertEqual(len(o.ai_view()["log"]), 16)
 
     def test_bad_actions_are_not_executed(self):
         st = base_state()
@@ -295,6 +317,8 @@ class AiTest(unittest.TestCase):
         self.assertEqual(sorted(s for s, _, _, r in o.live.orders if r), ["AAAUSDT", "BBBUSDT"])
         self.assertEqual(list(st["positions"]), ["CCCUSDT"])
         self.assertEqual(self.rows()[-1]["kind"], "guard")
+        self.assertTrue(st["ai"]["log"][-1]["guard"])             # 판단 기록에도 위험 차단이 남음
+        self.assertEqual(sorted(x["symbol"] for x in st["ai"]["acts"][-1]["done"]), ["AAAUSDT", "BBBUSDT"])
         st["guard"]["paused"] = False                             # 대표님이 '거래 재개'
         self.clock.t += 60
         self.snap(o, equity=941.0)
