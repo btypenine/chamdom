@@ -3191,6 +3191,7 @@ class Engine:
         return {"at": datetime.now(KST).strftime("%Y-%m-%d %H:%M KST"), "equity": round(eq, 2), "available": round(avail, 2),
                 "drop24": a.get("drop24", 0.0), "paused": bool(st["guard"].get("paused")), "rows": rows, "px": px, "positions": pos,
                 "tradable": tradable, "minOrder": self.ai_min_orders(tradable, px),
+                "symRec": {s: v for s, v in self.ai_sym_rec().items() if s in px},
                 "hist": (a.get("hist") or [])[-15:], "stat": a.get("stat") or {}, "notes": a.get("notes") or ""}
 
     def ai_min_orders(self, syms, px):
@@ -3207,6 +3208,40 @@ class Engine:
         except Exception:                                        # 참고 정보라 못 구해도 판단은 그대로 진행
             return {}
         return out
+
+    def ai_sym_rec(self):
+        """AI가 연 거래의 종목·방향별 누적 성적 {종목: {long|short: [횟수, 익절 수, 손익% 합]}}. 처음 한 번은 거래 장부에서 채우고 그 뒤로는 청산 때마다 더함.
+        최근 15건과 메모만으로는 AI가 종목별 과거 성적을 잘못 기억하므로 사실을 재료로 알려 줌(매매 제한 아님)"""
+        a = self.state.setdefault("ai", {})
+        if "symRec" in a:
+            return a["symRec"]
+        rec = {}
+        try:
+            names = sorted(n for n in os.listdir(cb.REPORT_DIR) if n.startswith("binance_trades_") and n.endswith(".jsonl")) \
+                if cb.REPORT_DIR and os.path.isdir(cb.REPORT_DIR) else []
+            for n in names:
+                with open(os.path.join(cb.REPORT_DIR, n), encoding="utf-8") as f:
+                    for line in f:
+                        if '"AI 판단 /' not in line:             # AI가 연 거래만(장부 desc 의 머리말)
+                            continue
+                        try:
+                            t = json.loads(line)
+                            if t.get("live") and str(t.get("desc") or "").startswith("AI 판단 /"):
+                                self.ai_sym_add(rec, t["symbol"], t["side"], float(t["pct"]))
+                        except (ValueError, KeyError, TypeError):   # 깨진 줄은 건너뜀
+                            continue
+        except Exception as e:                                   # 참고 정보라 못 읽어도 판단은 그대로, 다음 판단 때 다시 시도
+            self.ai_warn("종목별 성적을 장부에서 읽지 못함", e)
+            return {}
+        a["symRec"] = rec
+        return rec
+
+    @staticmethod
+    def ai_sym_add(rec, sym, side, pct):
+        r = rec.setdefault(sym, {}).setdefault(side, [0, 0, 0.0])
+        r[0] += 1
+        r[1] += 1 if pct > 0 else 0
+        r[2] = round(r[2] + pct, 2)
 
     def ai_prompt(self, snap):
         head = ("너는 바이낸스 USDⓈ-M 선물 계좌 하나를 맡은 자율 트레이더다. 사람은 개입하지 않는다. "
@@ -3265,7 +3300,10 @@ class Engine:
             "보유 포지션(by=ai 는 네가 연 것, rule 은 예전 규칙 엔진이 연 것 — 둘 다 네가 정리할 수 있다):\n"
             + (json.dumps(snap["positions"], ensure_ascii=False) if snap["positions"] else "없음") + "\n\n"
             "네가 한 지난 거래(최근 15건): " + (json.dumps(snap["hist"], ensure_ascii=False) if snap["hist"] else "아직 없음") + "\n"
-            "누적: " + (json.dumps(snap["stat"], ensure_ascii=False) if snap["stat"] else "없음") + "\n\n"
+            "누적: " + (json.dumps(snap["stat"], ensure_ascii=False) if snap["stat"] else "없음") + "\n"
+            + (("종목별 네 누적 성적(방향 횟수·익절 수·손익% 합, 장부 기준): "
+                + ", ".join(f"{s.replace('USDT', '')} " + " ".join(f"{'롱' if k == 'long' else '숏'} {v[0]}회 {v[1]}승 {v[2]:+.1f}%" for k, v in sorted(d.items()))
+                            for s, d in sorted(snap["symRec"].items())) + "\n") if snap.get("symRec") else "") + "\n"
             "네 메모(지난 판단 때 남긴 것):\n" + (snap["notes"] or "아직 없음") + "\n\n"
             "새로 진입할 수 있는 종목: 표에 있는 종목 중 " + (", ".join(s.replace("USDT", "") for s in snap["px"] if s not in set(snap.get("tradable") or snap["px"])) or "없음")
             + " 을(를) 뺀 전부(뺀 종목은 흐름 참고용)\n"
@@ -3475,6 +3513,8 @@ class Engine:
         s["n"] += 1
         s["wins"] += 1 if pct > 0 else 0
         s["pnlUsdt"] = round(s["pnlUsdt"] + usdt, 3)
+        if "symRec" in a:                                        # 아직 없으면 다음 판단 때 장부에서 한꺼번에 채움(이 거래도 장부에 이미 적혀 있음)
+            self.ai_sym_add(a["symRec"], sym, p["side"], pct)
 
     def ai_view(self):
         a = self.state.get("ai") or {}

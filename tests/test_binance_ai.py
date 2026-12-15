@@ -18,7 +18,7 @@ import binance_bot as bb  # noqa: E402
 import chamdom_bot as cb  # noqa: E402
 
 E = bb.Engine
-NAMES = ["ai_on", "ai_warn", "ai_equity", "ai_guard", "ai_snapshot", "ai_min_orders", "ai_prompt", "ai_call", "ai_open", "ai_apply", "ai_tick",
+NAMES = ["ai_on", "ai_warn", "ai_equity", "ai_guard", "ai_snapshot", "ai_min_orders", "ai_sym_rec", "ai_prompt", "ai_call", "ai_open", "ai_apply", "ai_tick",
          "ai_note_close", "ai_view", "live_on", "live_ok", "live_skip", "arm_stop", "close_live"]
 PX = {"AAAUSDT": 10.0, "BBBUSDT": 20.0, "BTCUSDT": 50000.0, "ETHUSDT": 2500.0}
 
@@ -81,6 +81,7 @@ def engine(state, key="k", live_new=True):
     o = types.SimpleNamespace(state=state, live=FakeLive(), live_new=live_new, cfg={"ANTHROPIC_API_KEY": key})
     for n in NAMES:
         setattr(o, n, types.MethodType(getattr(E, n), o))
+    o.ai_sym_add = E.ai_sym_add
     o.booked = []
 
     def book_live(sym, p, exit_px, reason, record=True):
@@ -322,6 +323,33 @@ class AiTest(unittest.TestCase):
         self.assertGreater(live.qty_for("AAAUSDT", need, PX["AAAUSDT"])[0], 0)   # 알려 준 금액이면 실제로 주문이 됨
         _, user = o.ai_prompt(snap)
         self.assertIn(f"실행되지 않음): AAA {need}\n시세 표", user)
+
+    def test_symbol_record_comes_from_ledger_then_grows(self):
+        o = engine(base_state())
+        self.snap(o)
+        row = lambda sym, side, pct, live=True, desc="AI 판단 / 익절+1%: 근거": json.dumps(
+            {"live": live, "symbol": sym, "side": side, "pct": pct, "desc": desc}, ensure_ascii=False, separators=(",", ":"))
+        os.makedirs(cb.REPORT_DIR, exist_ok=True)
+        with open(os.path.join(cb.REPORT_DIR, "binance_trades_2026-12.jsonl"), "w", encoding="utf-8") as f:
+            f.write("\n".join([row("AAAUSDT", "short", -1.26), row("AAAUSDT", "short", 1.21), row("AAAUSDT", "long", 0.5),
+                               row("AAAUSDT", "short", 9.0, live=False), row("BBBUSDT", "long", 3.0, desc="규칙 롱"),
+                               row("ZZZUSDT", "long", 1.0), '{"desc":"AI 판단 / 깨진 줄']) + "\n")
+        snap = o.ai_snapshot()
+        self.assertEqual(snap["symRec"], {"AAAUSDT": {"short": [2, 1, -0.05], "long": [1, 1, 0.5]}})   # 모의·규칙·표에 없는 종목은 빠짐
+        _, user = o.ai_prompt(snap)
+        self.assertIn("장부 기준): AAA 롱 1회 1승 +0.5% 숏 2회 1승 -0.1%\n\n네 메모", user.replace("-0.0%", "-0.1%"))
+        p = {"side": "short", "usdt": 10.0, "at": int(self.clock.time() * 1000)}
+        o.ai_note_close("AAAUSDT", p, -4.77, -0.5, "손절")
+        self.assertEqual(o.ai_sym_rec()["AAAUSDT"]["short"], [3, 1, -4.82])      # 장부를 다시 읽지 않고 한 번만 더함
+
+    def test_symbol_record_missing_ledger_is_harmless(self):
+        o = engine(base_state())
+        self.snap(o)
+        o.ai_note_close("AAAUSDT", {"side": "long", "usdt": 10.0, "at": int(self.clock.time() * 1000)}, 1.0, 0.1, "익절")
+        self.assertNotIn("symRec", o.state["ai"])                  # 장부에서 채우기 전 청산은 장부 몫(두 번 세지 않음)
+        snap = o.ai_snapshot()
+        self.assertEqual(snap["symRec"], {})
+        self.assertNotIn("종목별 네 누적 성적", o.ai_prompt(snap)[1])
 
     def test_bad_actions_are_not_executed(self):
         st = base_state()
