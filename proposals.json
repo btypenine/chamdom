@@ -1476,6 +1476,17 @@
       "branch": "ai/20261214-ai-maxtok",
       "createdAt": "2026-12-14T23:58:00+09:00",
       "status": "merged"
+    },
+    {
+      "id": "ai-20261215-ai-minorder",
+      "title": "AI에게 종목별 최소 진입 금액 알려 주기",
+      "summary": "AI에게 보내는 재료에 '최소 진입 금액이 더 큰 종목'(ETH·LINK 등) 한 줄을 더함. 지시문은 그대로",
+      "why": "AI가 최소 주문(20 USDT)을 모르고 10~20 USDT로 주문해 통째로 빠진 일이 판단 7회·주문 12건(ETH 7·LINK 5). 12-15 오전 4회 뒤 멎었다가 16:03·16:18·16:33에 다시 반복됨",
+      "risk": "빠지던 주문이 20 USDT 남짓으로 실행될 수 있어 거래가 조금 늘 수 있음. 수익이 나아진다는 근거는 없음. 돈·안전 설정과 위험 차단은 그대로. 시험 114건 5번 반복 통과, 실제 거래소 값으로는 미확인",
+      "pr": "https://github.com/btypenine/chamdom/pull/128",
+      "branch": "ai/20261215-ai-minorder",
+      "createdAt": "2026-12-15T18:00:00+09:00",
+      "status": "pending"
     }
   ]
 }
