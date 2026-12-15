@@ -487,6 +487,17 @@
     "https://forklog.com/en/bitcoin-falls-below-44000-amid-dollar-strength/"
    ],
    "confirmed": false
+  },
+  {
+   "at": "2026-12-16T08:33:00+09:00",
+   "btcMove": "최근 1시간 약 -2.1% (45,349→44,403, 24시간 약 -2.8%)",
+   "summary": "사실: 토큰포스트가 08:23(한국시간) 바이낸스 현물 기준 1시간 -2.09%로 보도, 같은 1시간 BTC 롱 청산 1,033만 달러(숏 5만 달러). 엔진 기록은 08:31 약 44,325. 기사에 직접 원인은 없음. 전후 기사들이 꼽은 약세 배경: 연준 추가 긴축 우려, 예상보다 높은 11월 근원 PPI, 현물 ETF 순유출, 주식 약세. 추정: 기존 약세 속 롱 청산이 겹친 하락일 가능성, 직접 원인 미확인.",
+   "sources": [
+    "https://www.tokenpost.com/news/investing/76151",
+    "https://www.ajunews.com/view/20261216080324803",
+    "https://www.theblock.co/news/markets/2026-12-15-bitcoin-slides-44000-etf-outflows-455411"
+   ],
+   "confirmed": false
   }
  ]
 }
