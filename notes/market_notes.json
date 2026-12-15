@@ -476,6 +476,17 @@
     "https://coinstats.app/news/b5c16f3852a63b469d700426d868c0a95db263fdd1b8e23367fe0d39515d3647_Bitcoin-price-drops-44-to-45685-as-Fed-projects-two-more-2027-hikes/"
    ],
    "confirmed": false
+  },
+  {
+   "at": "2026-12-15T18:33:00+09:00",
+   "btcMove": "최근 1시간 약 +1.7% 반등 (43,950→44,687, 24시간 -6.67%→-4.80%)",
+   "summary": "사실: 엔진 기록상 BTC가 17:31 약 43,950에서 18:31 약 44,687로 반등, 국면은 계속 '하락'. 17:37 무렵 바이낸스 44,340 돌파 기사도 '확인된 촉매 없음'으로 적음. 앞선 하락(24시간 약 -6~-7%, 한때 44,000 아래)의 배경으로 기사들이 꼽은 것: 달러 강세·미 10년물 금리 5% 부근·중국 11월 지표 부진, 46,000 지지 이탈과 롱 청산(전체 6.6억 달러 이상). 추정: 급락 뒤 되돌림일 가능성, 원인 미확인.",
+   "sources": [
+    "https://www.tokenpost.com/news/investing/75289",
+    "https://bitcoinfoundation.org/news/bitcoin/bitcoin-loses-46k-support-as-crypto-liquidations-exceed-660m/",
+    "https://forklog.com/en/bitcoin-falls-below-44000-amid-dollar-strength/"
+   ],
+   "confirmed": false
   }
  ]
 }
