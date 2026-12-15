@@ -18,7 +18,7 @@ import binance_bot as bb  # noqa: E402
 import chamdom_bot as cb  # noqa: E402
 
 E = bb.Engine
-NAMES = ["ai_on", "ai_warn", "ai_equity", "ai_guard", "ai_snapshot", "ai_prompt", "ai_call", "ai_open", "ai_apply", "ai_tick",
+NAMES = ["ai_on", "ai_warn", "ai_equity", "ai_guard", "ai_snapshot", "ai_min_orders", "ai_prompt", "ai_call", "ai_open", "ai_apply", "ai_tick",
          "ai_note_close", "ai_view", "live_on", "live_ok", "live_skip", "arm_stop", "close_live"]
 PX = {"AAAUSDT": 10.0, "BBBUSDT": 20.0, "BTCUSDT": 50000.0, "ETHUSDT": 2500.0}
 
@@ -304,6 +304,24 @@ class AiTest(unittest.TestCase):
         self.assertIn("근거가 약하면 쉰다", sys_c)
         self.assertNotIn("작은 수익을 여러 번", sys_c)
         self.assertEqual(o.ai_view()["style"], "careful")
+
+    def test_min_order_is_told_only_when_above_ai_minimum(self):
+        o = engine(base_state())
+        self.snap(o)
+        self.assertEqual(o.ai_snapshot()["minOrder"], {})          # 단위 정보를 못 구해도 판단은 그대로
+        _, user = o.ai_prompt(o.ai_snapshot())
+        self.assertNotIn("최소 진입 금액이 더 큰", user)
+        live = bb.Live("k", "s")
+        live.filters = {"AAAUSDT": {"step": 0.001, "minQty": 0.001, "minNotional": 20.0},
+                        "BBBUSDT": {"step": 0.001, "minQty": 0.001, "minNotional": 5.0}}
+        o.live = live
+        snap = o.ai_snapshot()
+        self.assertEqual(list(snap["minOrder"]), ["AAAUSDT"])
+        need = snap["minOrder"]["AAAUSDT"]
+        self.assertGreaterEqual(need, 20)
+        self.assertGreater(live.qty_for("AAAUSDT", need, PX["AAAUSDT"])[0], 0)   # 알려 준 금액이면 실제로 주문이 됨
+        _, user = o.ai_prompt(snap)
+        self.assertIn(f"실행되지 않음): AAA {need}\n시세 표", user)
 
     def test_bad_actions_are_not_executed(self):
         st = base_state()
