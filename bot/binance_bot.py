@@ -3187,10 +3187,26 @@ class Engine:
                 pos[-1].update({"tpPx": float(f"{p['tp']:.6g}") if p.get("aiTp") else None, "slPx": float(f"{p['sl']:.6g}"),
                                 "leftMin": max(0, round((p["deadline"] - now) / 60))})
         a = st.setdefault("ai", {})
+        tradable = sorted(s for s in top if s in px)
         return {"at": datetime.now(KST).strftime("%Y-%m-%d %H:%M KST"), "equity": round(eq, 2), "available": round(avail, 2),
                 "drop24": a.get("drop24", 0.0), "paused": bool(st["guard"].get("paused")), "rows": rows, "px": px, "positions": pos,
-                "tradable": sorted(s for s in top if s in px),
+                "tradable": tradable, "minOrder": self.ai_min_orders(tradable, px),
                 "hist": (a.get("hist") or [])[-15:], "stat": a.get("stat") or {}, "notes": a.get("notes") or ""}
+
+    def ai_min_orders(self, syms, px):
+        """거래소 최소 주문이 AI 최소 금액(AI_MIN_USDT)보다 큰 종목과 그 금액(올림). AI가 모르고 작게 내면 주문이 통째로 빠지므로 재료로 알려 줌"""
+        out = {}
+        try:
+            if not self.live.filters:
+                self.live.load_filters()
+            for s in syms:
+                if s in self.live.filters and px.get(s):
+                    need = math.ceil(self.live.min_qty(s, px[s])[1])
+                    if need > AI_MIN_USDT:
+                        out[s] = need
+        except Exception:                                        # 참고 정보라 못 구해도 판단은 그대로 진행
+            return {}
+        return out
 
     def ai_prompt(self, snap):
         head = ("너는 바이낸스 USDⓈ-M 선물 계좌 하나를 맡은 자율 트레이더다. 사람은 개입하지 않는다. "
@@ -3253,6 +3269,8 @@ class Engine:
             "네 메모(지난 판단 때 남긴 것):\n" + (snap["notes"] or "아직 없음") + "\n\n"
             "새로 진입할 수 있는 종목: 표에 있는 종목 중 " + (", ".join(s.replace("USDT", "") for s in snap["px"] if s not in set(snap.get("tradable") or snap["px"])) or "없음")
             + " 을(를) 뺀 전부(뺀 종목은 흐름 참고용)\n"
+            + (("최소 진입 금액이 더 큰 종목(USDT, 이보다 작으면 주문이 실행되지 않음): "
+                + ", ".join(f"{s.replace('USDT', '')} {v}" for s, v in snap["minOrder"].items()) + "\n") if snap.get("minOrder") else "") +
             "시세 표 — 종목(USDT 선물),현재가,최근 15분봉 등락%(오래된 것→지금, 마지막은 진행 중인 봉),1시간%,4시간%,24시간%,7일%,"
             "24시간 고저 안 위치(0=저점·100=고점),24시간 변동폭%,24시간 거래대금÷7일 하루 평균,직전 펀딩비%\n"
             + "\n".join(snap["rows"]))
