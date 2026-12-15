@@ -117,6 +117,7 @@ AI_MAX_HOLD_DAYS = 30              # AI 포지션은 시간 제한 없이 AI가 
 AI_MIN_USDT = 10.0                 # AI 진입 최소 금액
 AI_TOP_N = 60                      # AI가 보는 대상: 거래대금 상위 이만큼(규칙 엔진이 규칙을 찾았는지와 무관) + 보유 종목
 AI_RETRY_SEC = 300                 # AI 호출이 실패하면 이만큼 뒤에 다시
+AI_MAX_TOKENS = 6000               # AI 답 길이 상한(토큰). 상한일 뿐 쓴 만큼만 과금. 12-14 적극 성향에서 답이 평균 2,800으로 예전 상한 3,000에 걸려 잘린 판단(JSON 깨짐)이 6번 나와 올림
 SIDE_CAP_LIVE = 0                 # 대시보드 설정 BINANCE_SIDE_CAP: 같은 방향(롱끼리·숏끼리) 실보유를 이 개수까지만. 0 = 제한 없음(기본 = 기존 동작)
                                   #   bt-lab 실험 8(11-24, 실제 선물 15분봉 125일·40종목): 제한 없음 대비 3개 제한은 거래당 성적은 같고(-0.007% → -0.017%, 차이는 오차 범위)
                                   #   최대 낙폭 -115 → -57 USDT, 최악의 하루 -29 → -13 USDT (1회 50 USDT 기준). 넘는 신호는 모의로만 기록
@@ -3261,7 +3262,7 @@ class Engine:
         system, user = self.ai_prompt(snap)
         res = requests.post("https://api.anthropic.com/v1/messages", timeout=90, headers={
             "x-api-key": self.cfg["ANTHROPIC_API_KEY"], "anthropic-version": "2023-06-01", "content-type": "application/json"},
-            json={"model": AI_MODEL, "max_tokens": 3000, "system": system, "messages": [{"role": "user", "content": user}]})
+            json={"model": AI_MODEL, "max_tokens": AI_MAX_TOKENS, "system": system, "messages": [{"role": "user", "content": user}]})
         if res.status_code != 200:
             raise RuntimeError(f"AI 응답 실패 {res.status_code}: {res.text[:120]}")
         d = res.json()
@@ -3272,6 +3273,9 @@ class Engine:
         tk["in"] += int(u.get("input_tokens") or 0)
         tk["out"] += int(u.get("output_tokens") or 0)
         text = "".join(b.get("text", "") for b in d.get("content", []) if b.get("type") == "text")
+        if d.get("stop_reason") == "max_tokens":         # 길이 상한에 걸려 잘린 답은 판단이 깨졌을 수 있으므로 쓰지 않음
+            tk["cut"] = int(tk.get("cut") or 0) + 1
+            raise RuntimeError(f"AI 답이 길이 상한({AI_MAX_TOKENS} 토큰)에 걸려 잘림 — 이번 판단은 쓰지 않음")
         i, j = text.find("{"), text.rfind("}")
         if i < 0 or j <= i:
             raise RuntimeError("AI 답에서 판단(JSON)을 찾지 못함")

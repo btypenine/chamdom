@@ -369,6 +369,25 @@ class AiTest(unittest.TestCase):
         bb.requests = type("X", (), {"post": staticmethod(lambda *a, **k: (_ for _ in ()).throw(AssertionError("다시 부르면 안 됨")))})
         o.ai_tick()                                               # 실패 뒤 5분 안에는 다시 부르지 않음
 
+    def test_cut_answer_is_not_used_and_cap_is_raised(self):
+        o = engine(base_state())
+        self.snap(o)
+        sent = []
+
+        class Cut:
+            @staticmethod
+            def post(url, timeout=None, headers=None, json=None):
+                sent.append(json)
+                return Resp({"content": [{"type": "text", "text": '{"view": "x", "actions": [{"do": "open", "symbol": "BTCUSDT", "side": "long", "usdt": 50}]}'}],
+                             "stop_reason": "max_tokens", "usage": {"input_tokens": 10, "output_tokens": bb.AI_MAX_TOKENS}})
+        bb.requests = Cut
+        with self.assertRaises(RuntimeError):
+            o.ai_tick()
+        self.assertEqual(o.live.orders, [])                       # 잘린 답은 형식이 맞아 보여도 실행하지 않음
+        self.assertEqual(o.state["ai"]["tok"]["cut"], 1)
+        self.assertEqual(o.state["ai"]["tok"]["out"], bb.AI_MAX_TOKENS)  # 사용량은 그대로 셈
+        self.assertGreaterEqual(sent[0]["max_tokens"], 6000)
+
     def test_guard_needs_two_readings_then_closes_all_and_pauses(self):
         st = base_state()
         for s, side in (("AAAUSDT", "long"), ("BBBUSDT", "short")):
