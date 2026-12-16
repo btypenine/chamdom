@@ -519,6 +519,15 @@
     "https://coinpaper.com/40545/bitcoin-falls-below-43-000-as-et-fs-erase-96-of-last-week-s-809-million-inflows"
    ],
    "confirmed": false
+  },
+  {
+   "at": "2026-12-17T04:33:00+09:00",
+   "btcMove": "1시간 약 +2.0% 반등 (03:32 42,704→04:31 43,570), 24시간 -4.61%",
+   "summary": "사실: CoinDesk(04:12 한국시간)가 BTC가 저점에서 약 1,000달러 회복해 43,500달러 부근이라고 보도. 같은 시각 나스닥 +2.1%·S&P500 +1.3%로 미국 주식이 상승폭을 키웠고 달러지수는 +0.9%로 여전히 강세. 비트코인만의 직접 원인을 적은 기사는 찾지 못함. 추정: 주식 강세에 따른 반등일 가능성, 원인 미확인.",
+   "sources": [
+    "https://www.coindesk.com/tech/2026/12/16/live-updates-bitcoin-re-testing-lows-as-stocks-and-u-s-dollar-surge"
+   ],
+   "confirmed": false
   }
  ]
 }
