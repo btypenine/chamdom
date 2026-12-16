@@ -304,6 +304,8 @@ class AiTest(unittest.TestCase):
         self.assertNotIn("근거가 약하면 쉰다", sys_a)
         self.assertIn("5%", sys_a)                                 # 위험 차단은 그대로 알림
         self.assertIn("최근 15분봉", user)
+        self.assertEqual([v.split(":")[0] for v in row[3:7]], ["1h", "4h", "24h", "7d"])   # 등락 4칸은 줄마다 이름표가 붙음(칸을 잘못 읽지 않게)
+        self.assertIn("1시간%(1h:),4시간%(4h:),24시간%(24h:),7일%(7d:)", user)
         bb.AI_STYLE = "careful"
         sys_c, _ = o.ai_prompt(snap)
         self.assertIn("근거가 약하면 쉰다", sys_c)
@@ -330,16 +332,16 @@ class AiTest(unittest.TestCase):
         self.snap(o)
         row = lambda: [r for r in o.ai_snapshot()["rows"] if r.startswith("AAA,")][0].split(",")
         x = row()
-        self.assertEqual((x[3], x[4]), ("+5.3", "+25.0"))
+        self.assertEqual((x[3], x[4]), ("1h:+5.3", "4h:+25.0"))
         acc = 1.0
         for v in x[2].split("/"):
             acc *= 1 + float(v) / 100
-        self.assertAlmostEqual((acc - 1) * 100, float(x[3]), delta=0.3)  # 옆 칸의 15분봉 5개를 이은 값과 맞음
+        self.assertAlmostEqual((acc - 1) * 100, float(x[3].split(":")[1]), delta=0.3)  # 옆 칸의 15분봉 5개를 이은 값과 맞음
         c15 = c15[-10:]                                                 # 15분봉이 짧으면 4시간%는 1시간봉 값으로
-        self.assertEqual((row()[3], row()[4]), ("+5.3", "+25.0"))
+        self.assertEqual((row()[3], row()[4]), ("1h:+5.3", "4h:+25.0"))
         fail["on"] = True                                               # 15분봉을 못 구해도 줄은 그대로 나옴
         x = row()
-        self.assertEqual((len(x), x[2], x[3]), (11, "-", "+1.0"))
+        self.assertEqual((len(x), x[2], x[3]), (11, "-", "1h:+1.0"))
 
     def test_min_order_is_told_only_when_above_ai_minimum(self):
         o = engine(base_state())

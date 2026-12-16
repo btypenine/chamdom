@@ -3170,7 +3170,8 @@ class Engine:
                         h4 = (cur / c15[-18] - 1) * 100          # 4시간~4시간 15분 전 대비
             except Exception:
                 pass
-            rows.append(f"{s.replace('USDT', '')},{cur:.6g},{m15},{h1:+.1f},{h4:+.1f},{r(24):+.1f},{(cur / c[0] - 1) * 100:+.1f},"
+            rows.append(f"{s.replace('USDT', '')},{cur:.6g},{m15},"
+                        f"1h:{h1:+.1f},4h:{h4:+.1f},24h:{r(24):+.1f},7d:{(cur / c[0] - 1) * 100:+.1f},"   # 이름표: AI가 24시간 값을 4시간으로 읽는 일이 잦았음
                         f"{(cur - lo) / (hi - lo) * 100 if hi > lo else 50:.0f},{(hi / lo - 1) * 100 if lo > 0 else 0:.1f},"
                         f"{sum(qv[-24:]) / day if day else 1:.1f},{fund.get(s, 0):+.3f}")
             time.sleep(0.03)
@@ -3313,7 +3314,7 @@ class Engine:
             + " 을(를) 뺀 전부(뺀 종목은 흐름 참고용)\n"
             + (("최소 진입 금액이 더 큰 종목(USDT, 이보다 작으면 주문이 실행되지 않음): "
                 + ", ".join(f"{s.replace('USDT', '')} {v}" for s, v in snap["minOrder"].items()) + "\n") if snap.get("minOrder") else "") +
-            "시세 표 — 종목(USDT 선물),현재가,최근 15분봉 등락%(오래된 것→지금, 마지막은 진행 중인 봉),1시간%,4시간%,24시간%,7일%,"
+            "시세 표 — 종목(USDT 선물),현재가,최근 15분봉 등락%(오래된 것→지금, 마지막은 진행 중인 봉),1시간%(1h:),4시간%(4h:),24시간%(24h:),7일%(7d:),"
             "24시간 고저 안 위치(0=저점·100=고점),24시간 변동폭%,24시간 거래대금÷7일 하루 평균,직전 펀딩비%\n"
             + "\n".join(snap["rows"]))
         return system, user
