@@ -1508,7 +1508,7 @@
       "pr": "https://github.com/btypenine/chamdom/pull/130",
       "branch": "ai/20261216-ai-rowlog",
       "createdAt": "2026-12-16T15:05:00+09:00",
-      "status": "pending"
+      "status": "merged"
     },
     {
       "id": "ai-20261216-ai-ret1h",
@@ -1519,7 +1519,7 @@
       "pr": "https://github.com/btypenine/chamdom/pull/131",
       "branch": "ai/20261216-ai-ret1h",
       "createdAt": "2026-12-16T18:05:00+09:00",
-      "status": "pending"
+      "status": "merged"
     }
   ]
 }
