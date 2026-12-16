@@ -3478,9 +3478,12 @@ class Engine:
             del ac[:-30]
         a.pop("err", None)
         log(f"[AI 판단] {view[:200]} · 실행 {len(done)}건" + (f" · 실행 안 함 {len(skipped)}건" if skipped else ""))
+        # 장부에만: 진입 종목의 시세 표 한 줄을 함께 남김 — 근거에 적힌 숫자가 실제 표와 맞는지 나중에 확인하려고(화면 기록·판단 재료에는 안 넣음)
+        rows = {f"{r.split(',', 1)[0]}USDT": r for r in (snap.get("rows") or [])}
+        led = [{**d, "row": rows[d["symbol"]]} if d["do"] == "open" and d["symbol"] in rows else d for d in done]
         ledger_append(f"binance_ai_{datetime.now(KST):%Y-%m}.jsonl",
                       {"v": 1, "at": a["last"]["at"], "kind": "decision", "model": AI_MODEL, "equity": snap["equity"], "available": snap["available"],
-                       "view": view, "done": done, "skipped": skipped, "notes": a.get("notes", ""), "tok": dict(a.get("tok") or {})})
+                       "view": view, "done": led, "skipped": skipped, "notes": a.get("notes", ""), "tok": dict(a.get("tok") or {})})
         save_state(st)
 
     def ai_tick(self):

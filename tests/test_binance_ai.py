@@ -202,6 +202,10 @@ class AiTest(unittest.TestCase):
         row = self.rows()[-1]
         self.assertEqual(row["kind"], "decision")
         self.assertEqual([x["do"] for x in row["done"]], ["close", "open"])
+        self.assertTrue(row["done"][1]["row"].startswith("AAA,10,"))   # 장부에는 AI가 본 시세 표 줄도 남김
+        self.assertIn(row["done"][1]["row"], self.posts[0]["json"]["messages"][0]["content"])
+        self.assertNotIn("row", row["done"][0])
+        self.assertNotIn("row", st["ai"]["last"]["done"][1])      # 화면 기록에는 안 넣음
         o.ai_tick()                                               # 간격 안에는 다시 부르지 않음
         self.assertEqual(len(self.posts), 1)
         self.assertEqual(st["ai"]["log"][-1], st["ai"]["last"])   # 화면의 '판단 기록'에 남음
