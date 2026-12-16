@@ -508,6 +508,17 @@
     "https://www.tokenpost.kr/news/cryptocurrency/456188"
    ],
    "confirmed": false
+  },
+  {
+   "at": "2026-12-17T01:33:00+09:00",
+   "btcMove": "1시간 최대 약 -1.8% (23:43 43,545→00:44 42,771), 점검 시각 42,661, 24시간 -4.87%",
+   "summary": "사실: 엔진 기록상 BTC가 00:35 무렵 43,000 아래로 내려가 이후 42,700~42,900에서 움직임. PANews(00:25 한국시간, OKX 기준)와 CoinDesk(00:31)가 43,000 이탈을 보도했고 12월 초 이후 처음, 같은 시각 나스닥은 상승. 이탈의 직접 원인은 두 기사 모두 적지 않음. 기사들이 꼽은 배경: 달러지수 주기 고점, 연준 인사들의 추가 인상 발언(뉴욕 연은 윌리엄스), 현물 ETF 12/10~15 순유출 7.78억 달러. 추정: 기존 약세의 연장일 가능성, 직접 원인 미확인.",
+   "sources": [
+    "https://www.coindesk.com/tech/2026/12/16/live-updates-bitcoin-re-testing-lows-as-stocks-and-u-s-dollar-surge",
+    "https://panews.io/articles/01a27f75-0684-703c-b6ab-3299c5e10043",
+    "https://coinpaper.com/40545/bitcoin-falls-below-43-000-as-et-fs-erase-96-of-last-week-s-809-million-inflows"
+   ],
+   "confirmed": false
   }
  ]
 }
