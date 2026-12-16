@@ -3159,14 +3159,18 @@ class Engine:
             day = sum(qv) / max(1.0, len(qv) / 24)
             r = lambda n: (cur / c[-1 - n] - 1) * 100 if len(c) > n else 0.0
             px[s] = cur
+            h1, h4 = r(1), r(4)                                  # 1시간봉으로 세면 '이번 정시 이후'라 8분치가 1시간%로 적히기도 함 → 아래 15분봉으로 다시 셈(못 구하면 이 값)
             m15 = "-"                                            # 최근 15분봉 4개 + 지금 진행 중인 봉의 등락(%) — 짧은 흐름을 보라고
             try:
-                c15 = [float(x[4]) for x in get("/fapi/v1/klines", {"symbol": s, "interval": "15m", "limit": 6})]
+                c15 = [float(x[4]) for x in get("/fapi/v1/klines", {"symbol": s, "interval": "15m", "limit": 18})]
                 if len(c15) >= 6 and all(v > 0 for v in c15):
                     m15 = "/".join(f"{(b / a - 1) * 100:+.1f}" for a, b in zip(c15[-6:-1], c15[-5:-1] + [cur]))
+                    h1 = (cur / c15[-6] - 1) * 100               # 60~75분 전 대비 — 위 15분봉 5개를 이은 값과 같음
+                    if len(c15) >= 18:
+                        h4 = (cur / c15[-18] - 1) * 100          # 4시간~4시간 15분 전 대비
             except Exception:
                 pass
-            rows.append(f"{s.replace('USDT', '')},{cur:.6g},{m15},{r(1):+.1f},{r(4):+.1f},{r(24):+.1f},{(cur / c[0] - 1) * 100:+.1f},"
+            rows.append(f"{s.replace('USDT', '')},{cur:.6g},{m15},{h1:+.1f},{h4:+.1f},{r(24):+.1f},{(cur / c[0] - 1) * 100:+.1f},"
                         f"{(cur - lo) / (hi - lo) * 100 if hi > lo else 50:.0f},{(hi / lo - 1) * 100 if lo > 0 else 0:.1f},"
                         f"{sum(qv[-24:]) / day if day else 1:.1f},{fund.get(s, 0):+.3f}")
             time.sleep(0.03)

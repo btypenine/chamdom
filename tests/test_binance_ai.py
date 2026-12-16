@@ -306,6 +306,37 @@ class AiTest(unittest.TestCase):
         self.assertNotIn("작은 수익을 여러 번", sys_c)
         self.assertEqual(o.ai_view()["style"], "careful")
 
+    def test_1h_and_4h_change_cover_full_hours_not_since_the_hour(self):
+        """정시 직후에 판단해도 1시간%·4시간%는 실제 60분·4시간 넘는 구간이어야 함(예전에는 정시 이후 몇 분치가 적힘)"""
+        base = bb.get
+        c15 = [8.0] + [9.0] * 11 + [9.5, 9.6, 9.7, 9.8, 9.9, 10.0]   # 4시간 전 8.0 → 1시간 전 9.5 → 지금 10.0
+        fail = {"on": False}
+
+        def g(path, params=None):
+            if path == "/fapi/v1/klines" and params["symbol"] == "AAAUSDT":
+                if params["interval"] == "15m":
+                    if fail["on"]:
+                        raise RuntimeError("15분봉 실패")
+                    return [[i, "0", "0", "0", str(v), "1", i + 1, "1"] for i, v in enumerate(c15[-params["limit"]:])]
+                cl = [8.0] * 165 + [9.0, 9.0, 9.9, 10.0]               # 1시간봉: 직전 정시 종가 9.9 → 정시 이후 +1.0%뿐
+                return [[i, str(v), str(v * 1.01), str(v * 0.99), str(v), "1", i + 1, "1000"] for i, v in enumerate(cl)]
+            return base(path, params)
+        bb.get = g
+        o = engine(base_state())
+        self.snap(o)
+        row = lambda: [r for r in o.ai_snapshot()["rows"] if r.startswith("AAA,")][0].split(",")
+        x = row()
+        self.assertEqual((x[3], x[4]), ("+5.3", "+25.0"))
+        acc = 1.0
+        for v in x[2].split("/"):
+            acc *= 1 + float(v) / 100
+        self.assertAlmostEqual((acc - 1) * 100, float(x[3]), delta=0.3)  # 옆 칸의 15분봉 5개를 이은 값과 맞음
+        c15 = c15[-10:]                                                 # 15분봉이 짧으면 4시간%는 1시간봉 값으로
+        self.assertEqual((row()[3], row()[4]), ("+5.3", "+25.0"))
+        fail["on"] = True                                               # 15분봉을 못 구해도 줄은 그대로 나옴
+        x = row()
+        self.assertEqual((len(x), x[2], x[3]), (11, "-", "+1.0"))
+
     def test_min_order_is_told_only_when_above_ai_minimum(self):
         o = engine(base_state())
         self.snap(o)
