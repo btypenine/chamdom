@@ -498,6 +498,16 @@
     "https://www.theblock.co/news/markets/2026-12-15-bitcoin-slides-44000-etf-outflows-455411"
    ],
    "confirmed": false
+  },
+  {
+   "at": "2026-12-16T18:33:00+09:00",
+   "btcMove": "최근 1시간 약 -1.6% (44,500→43,789, 24시간 -2.05%)",
+   "summary": "사실: 엔진 기록상 BTC가 17:31 약 44,500에서 18:31 약 43,789로 하락, 국면 '횡보'→'하락'. 이 시간대를 다룬 기사는 찾지 못함. 앞서 16:14(한국시간) 토큰포스트가 1시간 -1.58%(44,761→44,053)와 롱 청산 1,179만 달러를 보도했고 원인은 적지 않음. 13시 기사는 공포·탐욕 지수 6(극도의 공포)과 손절 매도 우세를 전함. 추정: 기존 약세의 연장일 가능성, 직접 원인 미확인.",
+   "sources": [
+    "https://www.tokenpost.com/news/investing/76390",
+    "https://www.tokenpost.kr/news/cryptocurrency/456188"
+   ],
+   "confirmed": false
   }
  ]
 }
