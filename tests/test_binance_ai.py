@@ -418,6 +418,14 @@ class AiTest(unittest.TestCase):
         self.assertNotIn("BBBUSDT", o.state["positions"])        # 남은 증거금이 없어 두 번째는 안 들어감
         self.assertEqual(o.state["ai"]["last"]["skipped"][0]["why"], "가용 증거금 부족")
 
+    def test_too_small_amount_is_not_called_margin_shortage(self):
+        o = engine(base_state())
+        self.snap(o, avail=700.0)
+        self.answer = {"view": "", "actions": [{"do": "open", "symbol": "AAAUSDT", "side": "short", "usdt": 9, "why": "소액"}]}
+        o.ai_tick()
+        self.assertEqual(o.live.orders, [])                      # 최소 금액 미만은 지금처럼 주문하지 않음
+        self.assertEqual(o.state["ai"]["last"]["skipped"][0]["why"], "요청 9 USDT가 최소 10 USDT 미만")
+
     def test_paused_blocks_new_entries(self):
         st = base_state()
         st["guard"]["paused"] = True
