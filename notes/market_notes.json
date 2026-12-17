@@ -538,6 +538,16 @@
     "https://www.coindesk.com/tech/2026/12/16/live-updates-bitcoin-re-testing-lows-as-stocks-and-u-s-dollar-surge"
    ],
    "confirmed": false
+  },
+  {
+   "at": "2026-12-18T02:33:00+09:00",
+   "btcMove": "1시간 약 +1.8% 상승 (01:07 45,533→02:09 46,368), 02:32 약 46,240, 24시간 +7.71%",
+   "summary": "사실: 02:10 기사(Bitcoin.com)는 42,456달러에서 46,247달러까지 반등했고 24시간 청산 약 4.62억 달러 중 82%가 숏이었다며 숏 커버링이 반등을 도왔다는 분석가 의견을 전함. 00:03 기사(Bitcoin Sistemi)는 미국 개장 때 나스닥 +1.85%·S&P500 +1.17%, 엔비디아 약 +9% 등 기술주 강세와 함께 올랐다고 전함. 추정: 02시대 상승도 주식 강세와 숏 청산의 연장일 가능성. 이 1시간 움직임만의 직접 원인은 확인 못 함.",
+   "sources": [
+    "https://news.bitcoin.com/market-updates/bitcoin-price-rebounds-above-46k-analysts-warns-another-sell-off/",
+    "https://en.bitcoinsistemi.com/bitcoin-surpasses-46-000-on-rising-us-stock-markets-nvidia-shares-rise-9/"
+   ],
+   "confirmed": false
   }
  ]
 }
