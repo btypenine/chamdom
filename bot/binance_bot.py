@@ -3453,9 +3453,9 @@ class Engine:
                    "이미 실보유 중" if (st["positions"].get(sym) or {}).get("live") else
                    "금액 값이 다름" if not (usdt > 0) else "")
             if not bad:
-                usdt = min(usdt, left)
-                if usdt < AI_MIN_USDT:
-                    bad = "가용 증거금 부족"
+                ask, usdt = usdt, min(usdt, left)
+                if usdt < AI_MIN_USDT:                           # AI가 애초에 최소보다 작게 낸 것과 남은 돈이 모자란 것을 구분해 남김
+                    bad = f"요청 {ask:g} USDT가 최소 {AI_MIN_USDT:g} USDT 미만" if ask < AI_MIN_USDT else "가용 증거금 부족"
             if bad:
                 skipped.append({"do": "open", "symbol": sym, "why": bad})
                 continue
