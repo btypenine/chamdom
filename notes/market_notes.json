@@ -528,6 +528,16 @@
     "https://www.coindesk.com/tech/2026/12/16/live-updates-bitcoin-re-testing-lows-as-stocks-and-u-s-dollar-surge"
    ],
    "confirmed": false
+  },
+  {
+   "at": "2026-12-17T10:33:00+09:00",
+   "btcMove": "1시간 약 +1.9% 상승 (09:07 43,980→10:07 44,815), 10:31 약 44,755, 24시간 +0.21%",
+   "summary": "사실: 블루밍비트가 09:28 기준 44,062달러로 보도하며 달러 강세(달러지수 106.65)와 현물 ETF 4거래일 연속 순유출(누적 7.78억 달러)이 반등을 막고 있다고 전함. 09:28 이후 상승의 직접 원인을 적은 기사는 찾지 못함. 추정: 간밤 저점 42,507달러 뒤의 반등이 이어진 것일 가능성, 원인 미확인.",
+   "sources": [
+    "https://en.bloomingbit.io/feed/news/126773",
+    "https://www.coindesk.com/tech/2026/12/16/live-updates-bitcoin-re-testing-lows-as-stocks-and-u-s-dollar-surge"
+   ],
+   "confirmed": false
   }
  ]
 }
