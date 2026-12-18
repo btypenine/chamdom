@@ -3196,7 +3196,7 @@ class Engine:
         return {"at": datetime.now(KST).strftime("%Y-%m-%d %H:%M KST"), "equity": round(eq, 2), "available": round(avail, 2),
                 "drop24": a.get("drop24", 0.0), "paused": bool(st["guard"].get("paused")), "rows": rows, "px": px, "positions": pos,
                 "tradable": tradable, "minOrder": self.ai_min_orders(tradable, px),
-                "symRec": {s: v for s, v in self.ai_sym_rec().items() if s in px},
+                "symRec": {s: v for s, v in self.ai_sym_rec().items() if s in px}, "flowRec": self.ai_flow_rec(),
                 "hist": (a.get("hist") or [])[-15:], "stat": a.get("stat") or {}, "notes": a.get("notes") or ""}
 
     def ai_min_orders(self, syms, px):
@@ -3247,6 +3247,51 @@ class Engine:
         r[0] += 1
         r[1] += 1 if pct > 0 else 0
         r[2] = round(r[2] + pct, 2)
+
+    def ai_flow_rec(self):
+        """AI가 연 거래를 '들어갈 때 1시간 등락'으로 나눈 성적 {long|short: {구간: [횟수, 익절 수, 손익% 합, 판단 수]}}.
+        AI 메모가 실제로는 잃은 자리를 '통한 자리'로 적는 일이 있어 사실을 재료로 알려 줌(매매 제한 아님).
+        AI 장부(진입 때의 시세 표 한 줄)와 거래 장부를 판단 때마다 다시 읽어 맞춤 — 최근 두 달 파일만"""
+        out = {}
+        try:
+            if not cb.REPORT_DIR or not os.path.isdir(cb.REPORT_DIR):
+                return {}
+
+            def lines(kind, mark):
+                for n in sorted(n for n in os.listdir(cb.REPORT_DIR) if re.fullmatch(kind + r"_\d{4}-\d{2}\.jsonl", n))[-2:]:
+                    with open(os.path.join(cb.REPORT_DIR, n), encoding="utf-8") as f:
+                        for line in f:
+                            if mark not in line:
+                                continue
+                            try:
+                                yield json.loads(line)
+                            except ValueError:                   # 깨진 줄은 건너뜀
+                                continue
+            opens = {}
+            for d in lines("binance_ai", '"row"'):
+                for x in d.get("done") or []:
+                    m = re.search(r",1h:([+-]?\d+(?:\.\d+)?),", str(x.get("row") or ""))   # 이름표가 붙기 전의 줄은 뜻이 달라 세지 않음
+                    if m and x.get("do") == "open":
+                        opens.setdefault((x.get("symbol"), x.get("side")), []).append((d["at"], float(m.group(1))))
+            seen = {}
+            for t in lines("binance_trades", '"AI 판단 /'):
+                if not t.get("live") or not str(t.get("desc") or "").startswith("AI 판단 /"):
+                    continue
+                near = min(opens.get((t.get("symbol"), t.get("side"))) or [(0, 0.0)], key=lambda o: abs(o[0] - t["openAt"]))
+                if abs(near[0] - t["openAt"]) > 240000:          # 같은 판단의 진입이 아니면 제외
+                    continue
+                h = near[1]
+                b = 0 if h <= -1 else 1 if h < 0 else 2 if h < 1 else 3
+                r = out.setdefault(t["side"], {}).setdefault(b, [0, 0, 0.0, 0])
+                r[0] += 1
+                r[1] += 1 if float(t["pct"]) > 0 else 0
+                r[2] = round(r[2] + float(t["pct"]), 2)
+                seen.setdefault((t["side"], b), set()).add(near[0])
+                r[3] = len(seen[(t["side"], b)])
+        except Exception as e:                                   # 참고 정보라 못 구해도 판단은 그대로 진행
+            self.ai_warn("진입 때 흐름별 성적을 장부에서 읽지 못함", e)
+            return {}
+        return out
 
     def ai_prompt(self, snap):
         head = ("너는 바이낸스 USDⓈ-M 선물 계좌 하나를 맡은 자율 트레이더다. 사람은 개입하지 않는다. "
@@ -3308,7 +3353,11 @@ class Engine:
             "누적: " + (json.dumps(snap["stat"], ensure_ascii=False) if snap["stat"] else "없음") + "\n"
             + (("종목별 네 누적 성적(방향 횟수·익절 수·손익% 합, 장부 기준): "
                 + ", ".join(f"{s.replace('USDT', '')} " + " ".join(f"{'롱' if k == 'long' else '숏'} {v[0]}회 {v[1]}승 {v[2]:+.1f}%" for k, v in sorted(d.items()))
-                            for s, d in sorted(snap["symRec"].items())) + "\n") if snap.get("symRec") else "") + "\n"
+                            for s, d in sorted(snap["symRec"].items())) + "\n") if snap.get("symRec") else "")
+            + (("진입할 때 1시간% 구간별 네 누적 성적(횟수·익절 수·건당 평균 손익%, 장부 기준. 한 판단에서 함께 연 거래는 같이 움직이므로 판단 수도 함께 봄): "
+                + " · ".join(f"{'롱' if k == 'long' else '숏'} " + ", ".join(
+                    f"{('-1 이하', '-1~0', '0~+1', '+1 이상')[b]} {v[0]}회 {v[1]}승 {v[2] / v[0]:+.2f}%(판단 {v[3]}번)" for b, v in sorted(d.items()))
+                    for k, d in sorted(snap["flowRec"].items())) + "\n") if snap.get("flowRec") else "") + "\n"
             "네 메모(지난 판단 때 남긴 것):\n" + (snap["notes"] or "아직 없음") + "\n\n"
             "새로 진입할 수 있는 종목: 표에 있는 종목 중 " + (", ".join(s.replace("USDT", "") for s in snap["px"] if s not in set(snap.get("tradable") or snap["px"])) or "없음")
             + " 을(를) 뺀 전부(뺀 종목은 흐름 참고용)\n"
