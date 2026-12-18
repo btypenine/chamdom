@@ -11,6 +11,7 @@ import sys
 import tempfile
 import types
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "bot"))
@@ -18,7 +19,7 @@ import binance_bot as bb  # noqa: E402
 import chamdom_bot as cb  # noqa: E402
 
 E = bb.Engine
-NAMES = ["ai_on", "ai_warn", "ai_equity", "ai_guard", "ai_snapshot", "ai_min_orders", "ai_sym_rec", "ai_prompt", "ai_call", "ai_open", "ai_apply", "ai_tick",
+NAMES = ["ai_on", "ai_warn", "ai_equity", "ai_guard", "ai_snapshot", "ai_min_orders", "ai_sym_rec", "ai_flow_rec", "ai_prompt", "ai_call", "ai_open", "ai_apply", "ai_tick",
          "ai_note_close", "ai_view", "live_on", "live_ok", "live_skip", "arm_stop", "close_live"]
 PX = {"AAAUSDT": 10.0, "BBBUSDT": 20.0, "BTCUSDT": 50000.0, "ETHUSDT": 2500.0}
 
@@ -387,6 +388,43 @@ class AiTest(unittest.TestCase):
         snap = o.ai_snapshot()
         self.assertEqual(snap["symRec"], {})
         self.assertNotIn("종목별 네 누적 성적", o.ai_prompt(snap)[1])
+
+    def test_flow_record_joins_entry_row_and_trade(self):
+        o = engine(base_state())
+        self.snap(o)
+        t0 = 1797500000000
+
+        def trade(sym, side, pct, at, **kw):
+            return json.dumps({"live": True, "symbol": sym, "side": side, "pct": pct, "openAt": at, "desc": "AI 판단 / 손절-1%: x", **kw}, ensure_ascii=False)
+
+        def judged(at, *opens):
+            return json.dumps({"at": at, "done": [{"do": "open", "symbol": s, "side": d, "row": row} for s, d, row in opens]}, ensure_ascii=False)
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(bb.cb, "REPORT_DIR", d):
+            with open(os.path.join(d, "binance_ai_2026-12.jsonl"), "w", encoding="utf-8") as f:
+                f.write("\n".join([
+                    judged(t0, ("AAAUSDT", "short", "AAA,10,+0.1/-0.2,1h:-1.0,4h:-3.0,24h:+1.0"), ("BBBUSDT", "short", "BBB,5,-,1h:-2.4,4h:-3.0")),
+                    judged(t0 + 900000, ("AAAUSDT", "short", "AAA,10,-,1h:-0.9,4h:-3.0"), ("BBBUSDT", "long", "BBB,5,-,1h:+0.0,4h:-3.0")),
+                    judged(t0 + 1800000, ("CCCUSDT", "long", "CCC,5,-,+1.5,-3.0")), '{"row" 깨진 줄']) + "\n")
+            with open(os.path.join(d, "binance_trades_2026-12.jsonl"), "w", encoding="utf-8") as f:
+                f.write("\n".join([
+                    trade("AAAUSDT", "short", -1.1, t0 - 20000), trade("BBBUSDT", "short", 0.7, t0 - 10000),
+                    trade("AAAUSDT", "short", 0.8, t0 + 890000), trade("BBBUSDT", "long", -0.5, t0 + 895000),
+                    trade("AAAUSDT", "short", 9.0, t0, live=False), trade("AAAUSDT", "short", 9.0, t0, desc="규칙 숏"),
+                    trade("CCCUSDT", "long", 9.0, t0 + 1800000),                # 이름표 없는 예전 줄
+                    trade("AAAUSDT", "short", 9.0, t0 + 400000)]) + "\n")       # 맞는 판단이 없는 거래
+            snap = o.ai_snapshot()
+        self.assertEqual(snap["flowRec"], {"short": {0: [2, 1, -0.4, 1], 1: [1, 1, 0.8, 1]}, "long": {2: [1, 0, -0.5, 1]}})
+        _, user = o.ai_prompt(snap)
+        self.assertIn("롱 0~+1 1회 0승 -0.50%(판단 1번) · 숏 -1 이하 2회 1승 -0.20%(판단 1번), -1~0 1회 1승 +0.80%(판단 1번)\n\n네 메모", user)
+
+    def test_flow_record_missing_or_broken_is_harmless(self):
+        o = engine(base_state())
+        self.snap(o)
+        snap = o.ai_snapshot()
+        self.assertEqual(snap["flowRec"], {})
+        self.assertNotIn("구간별 네 누적 성적", o.ai_prompt(snap)[1])
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(bb.cb, "REPORT_DIR", d), mock.patch.object(bb.os, "listdir", side_effect=OSError("x")):
+            self.assertEqual(o.ai_flow_rec(), {})
 
     def test_bad_actions_are_not_executed(self):
         st = base_state()
