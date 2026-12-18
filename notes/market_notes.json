@@ -548,6 +548,16 @@
     "https://en.bitcoinsistemi.com/bitcoin-surpasses-46-000-on-rising-us-stock-markets-nvidia-shares-rise-9/"
    ],
    "confirmed": false
+  },
+  {
+   "at": "2026-12-18T11:33:00+09:00",
+   "btcMove": "1시간 약 -2.0% 하락 (10:32 45,417→11:31 44,522), 24시간 -0.24%",
+   "summary": "사실: 12/18은 일본은행 금리 결정일이고 사전 기사들은 1.25%→1.50% 인상을 예상함. 이 시각의 결정 결과와 이 1시간 하락을 직접 설명한 기사는 찾지 못함. 추정: 일본은행 결정을 앞둔 경계와 전날 급반등의 되돌림일 수 있음. 직접 원인 미확인.",
+   "sources": [
+    "https://www.fxstreet.com/news/bank-of-japan-set-to-raise-interest-rates-to-a-31-year-high-as-focus-shifts-to-2027-202612172200",
+    "https://blockonomi.com/bank-of-japan-rate-hike-to-1-5-puts-bitcoin-and-yen-in-focus/"
+   ],
+   "confirmed": false
   }
  ]
 }
