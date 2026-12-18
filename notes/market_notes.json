@@ -558,6 +558,16 @@
     "https://blockonomi.com/bank-of-japan-rate-hike-to-1-5-puts-bitcoin-and-yen-in-focus/"
    ],
    "confirmed": false
+  },
+  {
+   "at": "2026-12-19T00:33:00+09:00",
+   "btcMove": "1시간 약 +1.7% 상승 (23:31 44,292→00:31 45,041), 24시간 -0.5%",
+   "summary": "사실: 이 1시간의 상승을 직접 설명한 기사는 찾지 못함. 12/18 이른 시각 기사는 최근 반등을 미국 기술주 강세·달러 약세·숏 되사기로 설명하고 현물 ETF 유출은 이어진다고 적음. 12/18 일본은행 금리 결정 결과는 이번에도 확인하지 못함. 추정: 미국 장 시작 무렵의 주식 흐름이나 숏 되사기 영향일 수 있음. 직접 원인 미확인.",
+   "sources": [
+    "https://eurasiabusinessnews.com/2026/12/18/crypto-market-today-december-18-2026-bitcoin-holds-above-44500-as-ethereum-leads-the-rebound/",
+    "https://www.benzinga.com/crypto/cryptocurrency/26/12/64262586/bitcoin-hits-45000-as-dollar-hovers-near-21-month-high"
+   ],
+   "confirmed": false
   }
  ]
 }
