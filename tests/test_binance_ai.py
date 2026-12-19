@@ -417,6 +417,26 @@ class AiTest(unittest.TestCase):
         _, user = o.ai_prompt(snap)
         self.assertIn("롱 0~+1 1회 0승 -0.50%(판단 1번) · 숏 -1 이하 2회 1승 -0.20%(판단 1번), -1~0 1회 1승 +0.80%(판단 1번)\n\n네 메모", user)
 
+    def test_flow_record_adds_recent_only_when_enough(self):
+        o = engine(base_state())
+        self.snap(o)
+        t0, n = 1797500000000, bb.AI_FLOW_RECENT
+
+        def files(d, pcts):
+            with open(os.path.join(d, "binance_ai_2026-12.jsonl"), "w", encoding="utf-8") as f:
+                for i in range(len(pcts)):
+                    f.write(json.dumps({"at": t0 + i * 900000, "done": [{"do": "open", "symbol": "AAAUSDT", "side": "short", "row": "AAA,10,-,1h:-0.5,4h:-1.0"}]}) + "\n")
+            with open(os.path.join(d, "binance_trades_2026-12.jsonl"), "w", encoding="utf-8") as f:
+                for i, p in enumerate(pcts):
+                    f.write(json.dumps({"live": True, "symbol": "AAAUSDT", "side": "short", "pct": p, "openAt": t0 + i * 900000, "desc": "AI 판단 / x"}, ensure_ascii=False) + "\n")
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(bb.cb, "REPORT_DIR", d):
+            files(d, [-0.5] * n)                                   # 딱 그 수면 누적과 같은 값이라 붙이지 않음
+            self.assertEqual(o.ai_flow_rec(), {"short": {1: [n, 0, -0.5 * n, n]}})
+            files(d, [1.0] * 10 + [-0.5] * n)                      # 예전에 벌고 요즘 잃는 자리
+            snap = o.ai_snapshot()
+        self.assertEqual(snap["flowRec"], {"short": {1: [n + 10, 10, 10 - 0.5 * n, n + 10, [n, 0, -0.5 * n, n]]}})
+        self.assertIn(f"-1~0 {n + 10}회 10승 {(10 - 0.5 * n) / (n + 10):+.2f}%(판단 {n + 10}번) → 그중 최근 {n}회 0승 -0.50%(판단 {n}번)\n\n네 메모", o.ai_prompt(snap)[1])
+
     def test_flow_record_missing_or_broken_is_harmless(self):
         o = engine(base_state())
         self.snap(o)
