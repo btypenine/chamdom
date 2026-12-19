@@ -116,6 +116,7 @@ AI_HOLD_MIN = 15                   # AI가 정하는 최대 보유 시간(분) �
 AI_MAX_HOLD_DAYS = 30              # AI 포지션은 시간 제한 없이 AI가 정리. 다만 이 기간을 넘기면 정리
 AI_MIN_USDT = 10.0                 # AI 진입 최소 금액
 AI_TOP_N = 60                      # AI가 보는 대상: 거래대금 상위 이만큼(규칙 엔진이 규칙을 찾았는지와 무관) + 보유 종목
+AI_FLOW_RECENT = 30                # 1시간 등락 구간별 성적에서 누적 옆에 따로 보여 주는 최근 거래 수(구간마다). 누적이 이보다 많을 때만 보임
 AI_RETRY_SEC = 300                 # AI 호출이 실패하면 이만큼 뒤에 다시
 AI_MAX_TOKENS = 6000               # AI 답 길이 상한(토큰). 상한일 뿐 쓴 만큼만 과금. 12-14 적극 성향에서 답이 평균 2,800으로 예전 상한 3,000에 걸려 잘린 판단(JSON 깨짐)이 6번 나와 올림
 SIDE_CAP_LIVE = 0                 # 대시보드 설정 BINANCE_SIDE_CAP: 같은 방향(롱끼리·숏끼리) 실보유를 이 개수까지만. 0 = 제한 없음(기본 = 기존 동작)
@@ -3250,6 +3251,7 @@ class Engine:
 
     def ai_flow_rec(self):
         """AI가 연 거래를 '들어갈 때 1시간 등락'으로 나눈 성적 {long|short: {구간: [횟수, 익절 수, 손익% 합, 판단 수]}}.
+        거래가 AI_FLOW_RECENT 건을 넘는 구간은 끝에 최근 그만큼의 같은 네 값을 하나 더 붙임 — 누적만 보면 요즘 안 통하게 된 자리가 본전으로 가려짐.
         AI 메모가 실제로는 잃은 자리를 '통한 자리'로 적는 일이 있어 사실을 재료로 알려 줌(매매 제한 아님).
         AI 장부(진입 때의 시세 표 한 줄)와 거래 장부를 판단 때마다 다시 읽어 맞춤 — 최근 두 달 파일만"""
         out = {}
@@ -3273,7 +3275,7 @@ class Engine:
                     m = re.search(r",1h:([+-]?\d+(?:\.\d+)?),", str(x.get("row") or ""))   # 이름표가 붙기 전의 줄은 뜻이 달라 세지 않음
                     if m and x.get("do") == "open":
                         opens.setdefault((x.get("symbol"), x.get("side")), []).append((d["at"], float(m.group(1))))
-            seen = {}
+            seen, last = {}, {}
             for t in lines("binance_trades", '"AI 판단 /'):
                 if not t.get("live") or not str(t.get("desc") or "").startswith("AI 판단 /"):
                     continue
@@ -3288,6 +3290,11 @@ class Engine:
                 r[2] = round(r[2] + float(t["pct"]), 2)
                 seen.setdefault((t["side"], b), set()).add(near[0])
                 r[3] = len(seen[(t["side"], b)])
+                last.setdefault((t["side"], b), []).append((float(t["pct"]), near[0]))   # 장부는 청산 순서대로 쌓임
+            for (side, b), v in last.items():
+                if len(v) > AI_FLOW_RECENT:
+                    v = v[-AI_FLOW_RECENT:]
+                    out[side][b].append([len(v), sum(1 for p, _ in v if p > 0), round(sum(p for p, _ in v), 2), len({j for _, j in v})])
         except Exception as e:                                   # 참고 정보라 못 구해도 판단은 그대로 진행
             self.ai_warn("진입 때 흐름별 성적을 장부에서 읽지 못함", e)
             return {}
@@ -3356,7 +3363,8 @@ class Engine:
                             for s, d in sorted(snap["symRec"].items())) + "\n") if snap.get("symRec") else "")
             + (("진입할 때 1시간% 구간별 네 누적 성적(횟수·익절 수·건당 평균 손익%, 장부 기준. 한 판단에서 함께 연 거래는 같이 움직이므로 판단 수도 함께 봄): "
                 + " · ".join(f"{'롱' if k == 'long' else '숏'} " + ", ".join(
-                    f"{('-1 이하', '-1~0', '0~+1', '+1 이상')[b]} {v[0]}회 {v[1]}승 {v[2] / v[0]:+.2f}%(판단 {v[3]}번)" for b, v in sorted(d.items()))
+                    f"{('-1 이하', '-1~0', '0~+1', '+1 이상')[b]} {v[0]}회 {v[1]}승 {v[2] / v[0]:+.2f}%(판단 {v[3]}번)"
+                    + (f" → 그중 최근 {v[4][0]}회 {v[4][1]}승 {v[4][2] / v[4][0]:+.2f}%(판단 {v[4][3]}번)" if len(v) > 4 else "") for b, v in sorted(d.items()))
                     for k, d in sorted(snap["flowRec"].items())) + "\n") if snap.get("flowRec") else "") + "\n"
             "네 메모(지난 판단 때 남긴 것):\n" + (snap["notes"] or "아직 없음") + "\n\n"
             "새로 진입할 수 있는 종목: 표에 있는 종목 중 " + (", ".join(s.replace("USDT", "") for s in snap["px"] if s not in set(snap.get("tradable") or snap["px"])) or "없음")
