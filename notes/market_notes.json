@@ -568,6 +568,16 @@
     "https://www.benzinga.com/crypto/cryptocurrency/26/12/64262586/bitcoin-hits-45000-as-dollar-hovers-near-21-month-high"
    ],
    "confirmed": false
+  },
+  {
+   "at": "2026-12-19T10:33:00+09:00",
+   "btcMove": "1시간 약 +1.8% 상승 (09:32 45,816→10:31 46,646), 24시간 +3.16%",
+   "summary": "사실: TokenPost는 12/19 10:25(한국시간) 무렵 BTC가 한 시간 새 1.24% 올라 46,325달러였고 그 시간 청산이 숏에 몰렸다고 보도함(숏 684만 달러, 롱 29만 달러). 원인은 적지 않음. 일본은행은 12/18 금리를 1.50%로 올렸고, 당시 BTC 반응은 작았다고 보도됨. 추정: 숏 청산이 상승 폭을 키웠을 수 있음. 직접 원인 미확인.",
+   "sources": [
+    "https://www.tokenpost.com/news/investing/78663",
+    "https://cryptonews.net/news/bitcoin/33919306/"
+   ],
+   "confirmed": false
   }
  ]
 }
