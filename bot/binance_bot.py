@@ -3339,7 +3339,8 @@ class Engine:
                 "- 시장가 주문이다.\n"
                 f"- tp 는 {AI_TP_RANGE[0]:g}~{AI_TP_RANGE[1]:g}, sl 은 {AI_SL_MIN:g}~{AI_STOP_PCT:g}, holdMin 은 {AI_HOLD_MIN}분 이상이어야 한다. "
                 f"sl 을 주지 않으면 -{AI_STOP_PCT:g}%에 걸리고, tp·holdMin 을 주지 않으면 네가 직접 정리할 때까지 둔다. 거래소에도 sl 보다 조금 바깥에 손절이 자동으로 걸린다.\n"
-                "- set 은 네가 연 포지션(by=ai)에만 쓸 수 있다. tpPx·slPx 는 가격이다. slPx 는 지금 가격보다 불리한 쪽(롱이면 아래, 숏이면 위), tpPx 는 유리한 쪽이어야 한다.\n"
+                "- set 은 네가 연 포지션(by=ai)에만 쓸 수 있다. tpPx·slPx 는 가격이다. slPx 는 지금 가격보다 불리한 쪽(롱이면 아래, 숏이면 위), tpPx 는 유리한 쪽이어야 한다. set 에 holdMin 을 주면 남은 보유 시간을 지금부터 그만큼(분)으로 다시 정한다.\n"
+                "- leftMin 이 다음 판단 전에 끝나는 포지션은 저절로 정리된다. 같은 방향으로 계속 들고 싶으면 정리된 뒤 다시 사지 말고 set 의 holdMin 으로 이어 간다(다시 사면 왕복 비용을 한 번 더 낸다). 근거가 사라졌으면 그대로 끝나게 둔다.\n"
                 "- by=rule 포지션은 예전 규칙 엔진이 연 것으로 자기 익절·손절이 따로 걸려 있다. 정리는 네가 할 수 있다.\n"
                 + guard +
                 "목표: 총자산을 불린다. 작은 수익을 자주 쌓되 강제 정리에는 걸리지 않게 한다.\n"
@@ -3464,7 +3465,7 @@ class Engine:
             p["aiOut"] = why
             self.close_live(sym, snap["px"].get(sym) or p["entry"], "AI 정리", record=False)
             (skipped if sym in st["positions"] else done).append({"do": "close", "symbol": sym, "why": why if sym not in st["positions"] else "정리 주문 실패"})
-        for x in acts[:30]:                                      # 익절가·손절가 바꾸기: AI가 연 실보유만, 엔진 쪽 기준만 바꿈(거래소 손절은 처음 자리에 그대로 = 더 바깥 안전판)
+        for x in acts[:30]:                                      # 익절가·손절가·남은 보유 시간 바꾸기: AI가 연 실보유만, 엔진 쪽 기준만 바꿈(거래소 손절은 처음 자리에 그대로 = 더 바깥 안전판)
             if not isinstance(x, dict) or x.get("do") != "set":
                 continue
             sym, why = str(x.get("symbol") or "").upper(), str(x.get("why") or "")[:200]
@@ -3488,11 +3489,18 @@ class Engine:
             lim = p.get("stopPx")                                # 거래소 손절보다 바깥으로는 못 보냄
             if slx and (slx < cur if long_ else slx > cur) and (not lim or (slx >= lim if long_ else slx <= lim)):
                 p["sl"], p["aiSl"], ch["slPx"] = slx, round((1 - slx / p["entry"] if long_ else slx / p["entry"] - 1) * 100, 2), slx
+            try:
+                hold = float(x.get("holdMin"))
+            except (TypeError, ValueError):
+                hold = 0.0
+            last = p["at"] / 1000 + AI_MAX_HOLD_DAYS * 86400     # 이어 가도 진입 뒤 최대 보유 일수는 넘지 않음
+            if AI_HOLD_MIN <= hold <= AI_MAX_HOLD_DAYS * 1440 and time.time() < last:
+                p["deadline"], ch["holdMin"] = int(min(time.time() + hold * 60, last)), round(hold)
             if ch:
                 done.append({"do": "set", "symbol": sym, **ch, "why": why})
                 log(f"[AI 판단] {sym} 기준 변경 {ch} · {why[:120]}")
             else:
-                skipped.append({"do": "set", "symbol": sym, "why": "가격 값이 맞지 않음(익절가는 유리한 쪽, 손절가는 불리한 쪽·거래소 손절 안쪽)"})
+                skipped.append({"do": "set", "symbol": sym, "why": f"바꿀 값이 맞지 않음(익절가는 유리한 쪽, 손절가는 불리한 쪽·거래소 손절 안쪽, 보유 시간은 {AI_HOLD_MIN}분 이상)"})
         left = max(0.0, float(snap["available"]) * 0.97)
         for x in acts[:30]:
             if not isinstance(x, dict) or x.get("do") != "open":

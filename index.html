@@ -647,7 +647,7 @@ function renderNotes(b, st) {
     const ai = b.ai || {};
     if (ai.mode) {
       const last = ai.last || {}, tk = ai.tok || {}, sa = ai.stat || {};
-      const acts = (last.done || []).map((x) => x.do === "open" ? `${sideKo(x.side)} ${sym(x.symbol)} ${x.usdt} USDT 진입` : x.do === "set" ? `${sym(x.symbol)} 익절·손절가 변경` : `${sym(x.symbol)} 정리`).join(" · ");
+      const acts = (last.done || []).map((x) => x.do === "open" ? `${sideKo(x.side)} ${sym(x.symbol)} ${x.usdt} USDT 진입` : x.do === "set" ? `${sym(x.symbol)} ${x.holdMin ? "보유 시간 변경" : "익절·손절가 변경"}` : `${sym(x.symbol)} 정리`).join(" · ");
       const head = ai.on ? `<b>AI 판단 방식으로 거래 중${ai.style ? (ai.style === "careful" ? " (신중)" : " (적극)") : ""}.</b> ${ai.everyMin}분마다 판단 · 24시간 낙폭 ${ai.drop24 != null ? Number(ai.drop24).toFixed(1) + "%" : "-"} / 차단 -${ai.guardPct}% · 종목별 바깥 손절 -${ai.stopPct}%`
         : `<b>AI 판단 방식이 켜져 있지만 시작하지 못함.</b> ${ai.key ? "실주문이 꺼져 있습니다." : "참돔 PC 설정 파일에 ANTHROPIC_API_KEY 가 없습니다."} 그동안은 기존 규칙 방식으로 돕니다.`;
       const body = last.at ? `<br>${hm(last.at)} 판단: ${escapeHtml(last.view || "")}${acts ? "<br>실행: " + escapeHtml(acts) : "<br>실행: 없음(관망)"}${(last.skipped || []).length ? ` · 실행 안 함 ${(last.skipped || []).length}건` : ""}` : (ai.on ? "<br>첫 판단을 기다리는 중입니다." : "");
@@ -674,7 +674,7 @@ function renderNotes(b, st) {
 function aiWhen(ms) { const d = new Date(ms), t = new Date(); return (d.toDateString() === t.toDateString() ? "" : `${d.getMonth() + 1}/${d.getDate()} `) + hm(ms); }
 function aiItem(x) {
   const done = x.done || [], skip = x.skipped || [];
-  const acts = done.map((a) => `<div class="act"><b>${a.do === "open" ? `${sideKo(a.side)} ${sym(a.symbol)} ${a.usdt} USDT 진입${a.tp ? ` · 익절 +${a.tp}%` : ""}${a.sl ? ` · 손절 -${a.sl}%` : ""}` : a.do === "set" ? `${sym(a.symbol)} 기준 변경${a.tpPx ? ` · 익절가 ${a.tpPx}` : ""}${a.slPx ? ` · 손절가 ${a.slPx}` : ""}` : `${sym(a.symbol)} 정리`}</b>${a.why ? "<br>" + escapeHtml(a.why) : ""}</div>`).join("");
+  const acts = done.map((a) => `<div class="act"><b>${a.do === "open" ? `${sideKo(a.side)} ${sym(a.symbol)} ${a.usdt} USDT 진입${a.tp ? ` · 익절 +${a.tp}%` : ""}${a.sl ? ` · 손절 -${a.sl}%` : ""}` : a.do === "set" ? `${sym(a.symbol)} 기준 변경${a.tpPx ? ` · 익절가 ${a.tpPx}` : ""}${a.slPx ? ` · 손절가 ${a.slPx}` : ""}${a.holdMin ? ` · 보유 시간 앞으로 ${a.holdMin}분` : ""}` : `${sym(a.symbol)} 정리`}</b>${a.why ? "<br>" + escapeHtml(a.why) : ""}</div>`).join("");
   const skips = skip.length ? `<div class="skip">실행 안 함: ${skip.map((a) => `${escapeHtml(sym(a.symbol || ""))} ${a.do === "open" ? "진입" : a.do === "set" ? "기준 변경" : "정리"}(${escapeHtml(a.why || "")})`).join(" · ")}</div>` : "";
   return `<div class="ai-item"><div class="when">${aiWhen(x.at)}${x.guard ? " · 위험 차단" : done.length ? "" : " · 관망"}</div><div>${escapeHtml(x.view || "")}</div>${acts}${skips}</div>`;
 }
