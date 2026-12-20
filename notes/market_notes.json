@@ -587,6 +587,17 @@
     "https://globaleye24.com/news/bitcoin-jumps-above-47-000-6036"
    ],
    "confirmed": false
+  },
+  {
+   "at": "2026-12-20T23:33:00+09:00",
+   "btcMove": "1시간 약 -2.1% 하락 (22:31 47,248→23:31 46,248), 이 중 23:00~23:01에 47,088→46,164(약 -2.0%) 급락, 24시간 -1.71%",
+   "summary": "사실: PANews는 12/20 23:00(한국시간) BTC가 46,000달러 아래(OKX 45,999.7달러, 하루 -2.64%)로 내려갔다고 보도함. 원인은 적지 않음. 급락 전인 20:03(한국시간) 기사는 이날 약세 배경으로 AI 보안 우려와 ETF 순유출을 꼽음. FinanceFeeds는 일요일 거래가 얇아 급변할 수 있다고 적음. 추정: 얇은 일요일 거래에서 22시대 상승분을 한 번에 되돌린 것일 수 있음. 직접 원인 미확인.",
+   "sources": [
+    "https://panews.io/articles/01a293c0-e924-752e-a1f7-ed06c06f7d6a",
+    "https://coinspectator.com/cryptonews/2026/12/20/bitcoin-price-slides-alongside-ethereum-and-xrp-amid-renewed-ai-security-fears-market-watch/",
+    "https://financefeeds.com/bitcoin-price-46600-sunday-needs-47601-for-green-week-etf-outflows-end-bull-51000-bear-42500/"
+   ],
+   "confirmed": false
   }
  ]
 }
