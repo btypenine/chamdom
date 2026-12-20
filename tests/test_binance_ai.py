@@ -291,6 +291,38 @@ class AiTest(unittest.TestCase):
         finally:
             PX["AAAUSDT"] = 10.0
 
+    def test_set_can_extend_the_remaining_hold_time(self):
+        st = base_state()
+        o = engine(st)
+        self.snap(o)
+        self.answer = {"view": "", "actions": [{"do": "open", "symbol": "AAAUSDT", "side": "long", "usdt": 50, "tp": 2, "sl": 2, "holdMin": 120, "why": "x"}]}
+        o.ai_tick()
+        a = st["positions"]["AAAUSDT"]
+        first, keep = a["deadline"], (a["tp"], a["sl"], a["at"], a["entry"])
+
+        def ask(**kw):
+            self.clock.t += 3600
+            self.snap(o)
+            self.answer = {"view": "", "actions": [{"do": "set", "symbol": "AAAUSDT", "why": "이어 감", **kw}]}
+            o.ai_tick()
+            return st["ai"]["last"]
+        last = ask(holdMin=90)
+        self.assertEqual(a["deadline"], int(self.clock.t) + 5400)  # 지금부터 90분으로 다시 정함
+        self.assertEqual(last["done"][0]["holdMin"], 90)
+        self.assertEqual((a["tp"], a["sl"], a["at"], a["entry"]), keep)   # 시간만 바뀌고 익절·손절·진입 기록은 그대로
+        self.assertEqual(len(o.live.stops), 1)                     # 거래소 손절도 처음 자리 그대로
+        now = a["deadline"]
+        self.assertGreater(now, first)
+        for bad in (5, -30, "x", float("nan"), 10 ** 9):           # 범위 밖·숫자가 아닌 값은 바꾸지 않음
+            last = ask(holdMin=bad)
+            self.assertEqual(a["deadline"], now)
+            self.assertIn("보유 시간", last["skipped"][0]["why"])
+        ask(slPx=9.9)                                              # holdMin 을 안 주면 예전과 같음
+        self.assertEqual((a["sl"], a["deadline"]), (9.9, now))
+        a["at"] = int((self.clock.t + 3600 - bb.AI_MAX_HOLD_DAYS * 86400 + 1800) * 1000)
+        ask(holdMin=600)                                           # 이어 가도 진입 뒤 최대 보유 일수까지만
+        self.assertAlmostEqual(a["deadline"], self.clock.t + 1800, delta=2)
+
     def test_style_changes_the_instructions_and_table_has_15m_flow(self):
         o = engine(base_state())
         self.snap(o)
