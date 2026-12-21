@@ -52,3 +52,4 @@
 {"v":1,"day":"2026-12-16","rows":829,"sum":{"COMMISSION":-2.617651,"FUNDING_FEE":0.072924,"REALIZED_PNL":-2.725361},"partial":false,"at":1797468197725}
 {"v":1,"day":"2026-12-17","rows":982,"sum":{"COMMISSION":-3.177156,"FUNDING_FEE":0.089313,"REALIZED_PNL":-0.142709},"partial":false,"at":1797554711599}
 {"v":1,"day":"2026-12-18","rows":1234,"sum":{"COMMISSION":-4.602316,"FUNDING_FEE":0.015726,"REALIZED_PNL":-6.11181},"partial":false,"at":1797640908813}
+{"v":1,"day":"2026-12-19","rows":1409,"sum":{"COMMISSION":-6.107213,"FUNDING_FEE":-0.01142,"REALIZED_PNL":4.201345},"partial":false,"at":1797727397078}
