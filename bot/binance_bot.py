@@ -69,6 +69,7 @@ cb.APP_SETTINGS.setdefault("BINANCE_AI_EVERY_MIN", ("num", (15, 240)))
 cb.APP_SETTINGS.setdefault("BINANCE_AI_GUARD_PCT", ("num", (1, 30)))
 cb.APP_SETTINGS.setdefault("BINANCE_AI_STOP_PCT", ("num", (3, 50)))
 cb.APP_SETTINGS.setdefault("BINANCE_AI_STYLE", ("choice", ("active", "careful")))
+cb.APP_SETTINGS.setdefault("BINANCE_SLOW_MODE", ("choice", ("off", "on")))
 
 FAPI = "https://fapi.binance.com"
 KST = timezone(timedelta(hours=9))
@@ -117,6 +118,20 @@ AI_MAX_HOLD_DAYS = 30              # AI 포지션은 시간 제한 없이 AI가 
 AI_MIN_USDT = 10.0                 # AI 진입 최소 금액
 AI_TOP_N = 60                      # AI가 보는 대상: 거래대금 상위 이만큼(규칙 엔진이 규칙을 찾았는지와 무관) + 보유 종목
 AI_FLOW_RECENT = 30                # 1시간 등락 구간별 성적에서 누적 옆에 따로 보여 주는 최근 거래 수(구간마다). 누적이 이보다 많을 때만 보임
+# 느린 추세 방식(대표님 지시 12-22, bt-lab 실험 21~21d): 하루 한 번 일봉으로 종목마다 '최근 몇 주 방향' 점수를 내고,
+#   점수가 단계(-1, -0.5, 0, +0.5, +1)를 넘나들 때만 정리 후 다시 진입. AI 호출 없음. 규칙 신호는 모의로만 기록.
+#   지키는 것: 24시간 낙폭 차단(BINANCE_AI_GUARD_PCT, AI 방식과 같은 장치) · 진입마다 거래소 비상 손절 · 레버리지 1배·격리
+SLOW_MODE = False                  # BINANCE_SLOW_MODE=on (기본 꺼짐 = 기존 동작). AI 판단 방식이 켜져 있으면 AI가 우선
+SLOW_SYMS = ("ETHUSDT", "BNBUSDT", "SOLUSDT", "DOGEUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "LTCUSDT", "BCHUSDT", "DOTUSDT",
+             "TRXUSDT", "UNIUSDT", "ATOMUSDT", "NEARUSDT", "ETCUSDT", "XLMUSDT", "FILUSDT", "AAVEUSDT")   # 2020년부터 있던 20종목에서 BTC(최소 주문 100 USDT)·XRP(보호 코인) 뺌
+SLOW_LOOKS = (21, 30, 45, 60)      # 방향을 보는 기간(일) — 하나를 고르지 않고 전부 섞음
+SLOW_SMOOTH = 7                    # 최근 7일 치 신호를 평균(갈아타는 요일을 고르지 않은 것과 같음)
+SLOW_VOL_DAYS, SLOW_VOL_TARGET = 30, 0.5   # 종목 비중 = 총자산 ÷ 종목 수 × min(1, 연 50% ÷ 그 종목 30일 변동성)
+SLOW_HYST = 0.35                   # 점수가 지금 단계에서 이만큼 넘게 벗어나야 단계를 바꿈(잦은 갈아타기 방지)
+SLOW_STOP_PCT = 30.0               # 진입가 대비 비상 손절(%) — 거래소에도 그 바깥(여유폭)에 걸림
+SLOW_MIN_USDT = 10.0               # 이보다 작은 진입은 하지 않음
+SLOW_AFTER_SEC = 600               # 일봉이 바뀐 뒤(UTC 00:00 = 한국 09:00) 이만큼 지나서 점검 = 09:10
+SLOW_RETRY_SEC, SLOW_RETRY_MAX = 600, 3
 AI_RETRY_SEC = 300                 # AI 호출이 실패하면 이만큼 뒤에 다시
 AI_MAX_TOKENS = 6000               # AI 답 길이 상한(토큰). 상한일 뿐 쓴 만큼만 과금. 12-14 적극 성향에서 답이 평균 2,800으로 예전 상한 3,000에 걸려 잘린 판단(JSON 깨짐)이 6번 나와 올림
 SIDE_CAP_LIVE = 0                 # 대시보드 설정 BINANCE_SIDE_CAP: 같은 방향(롱끼리·숏끼리) 실보유를 이 개수까지만. 0 = 제한 없음(기본 = 기존 동작)
@@ -305,6 +320,31 @@ def inverted(cl):
     return [{"opening_price": 1 / c["opening_price"], "high_price": 1 / c["low_price"], "low_price": 1 / c["high_price"],
              "trade_price": 1 / c["trade_price"], "candle_acc_trade_volume": c["candle_acc_trade_volume"], "t": c["t"]}
             for c in cl]
+
+
+def slow_score(c):
+    """c = 끝난 날의 종가 목록(오래된 것 → 최근). → (점수 -1~+1, 비중 줄임 0~1) 또는 None(자료 부족)
+    점수 = 기간 SLOW_LOOKS 마다, 최근 SLOW_SMOOTH 일 각각에 대해 '그날 종가가 기간 전보다 높으면 +1, 낮으면 -1' 의 평균"""
+    need = max(SLOW_LOOKS) + SLOW_SMOOTH
+    if len(c) < need + 1 or len(c) < SLOW_VOL_DAYS + 1 or any(not (x > 0) for x in c[-(need + 1):]):
+        return None
+    tot = 0
+    for look in SLOW_LOOKS:
+        for k in range(SLOW_SMOOTH):
+            a, b = c[-1 - k], c[-1 - k - look]
+            tot += 1 if a > b else (-1 if a < b else 0)
+    score = tot / float(len(SLOW_LOOKS) * SLOW_SMOOTH)
+    r = [c[i] / c[i - 1] - 1 for i in range(len(c) - SLOW_VOL_DAYS, len(c))]
+    mu = sum(r) / len(r)
+    vol = math.sqrt(sum((x - mu) ** 2 for x in r) / (len(r) - 1)) * math.sqrt(365)
+    return score, (min(1.0, SLOW_VOL_TARGET / vol) if vol > 0 else 0.0)
+
+
+def slow_level(score, cur, hyst=None):
+    """점수를 단계(-1, -0.5, 0, +0.5, +1)로. 지금 단계 cur 에서 hyst 넘게 벗어났을 때만 바꿈"""
+    hyst = SLOW_HYST if hyst is None else hyst
+    q = max(-1.0, min(1.0, round(score * 2) / 2.0))
+    return q if (q != cur and abs(score - cur) >= hyst) else cur
 
 
 def prices(symbols):
@@ -735,6 +775,9 @@ class Engine:
         _m = str(c.get("BINANCE_AI_MODEL", "")).strip()
         AI_MODEL = _m if _m in cb.APP_SETTINGS["BINANCE_AI_MODEL"][1] else "claude-sonnet-5-5"
         AI_STYLE = "careful" if str(c.get("BINANCE_AI_STYLE", "")).strip().lower() == "careful" else "active"
+        global SLOW_MODE
+        c.setdefault("BINANCE_SLOW_MODE", "off")                                 # 대시보드에 '꺼짐 · 기본값'으로 보이게
+        SLOW_MODE = str(c.get("BINANCE_SLOW_MODE", "off")).strip().lower() == "on"   # 기본 꺼짐 = 기존 동작
 
         def _rng(k, d, lo, hi):                                                  # 범위 밖·잘못된 값은 기본값
             try:
@@ -1989,6 +2032,8 @@ class Engine:
             return self.live_skip("실주문 꺼짐(설정 paper·키 확인 실패)")
         if self.ai_on():
             return self.live_skip("AI 판단 방식(설정)")            # AI가 실주문을 맡는 동안 규칙 신호는 모의로만 기록
+        if self.slow_mode():
+            return self.live_skip("느린 추세 방식(설정)")          # 느린 추세 방식이 실주문을 맡는 동안 규칙 신호는 모의로만 기록
         rb = self.state["ruleBook"].get(strat["rid"]) or {}
         if rb.get("status") != "proven" and not self.side_ok(strat["side"], rb):
             return self.live_skip(self.skip_why(rb))
@@ -2183,7 +2228,7 @@ class Engine:
         if reason == "익절":
             self.tp_run_start("live", sym, p, exit_px)
         g = self.state["guard"]
-        if reason != MANUAL_CLOSE and not self.ai_on():          # 사람이 끊은 거래와 AI 판단 방식 중의 거래는 '연속 손실 쉼' 계산에서 뺌(쉼은 규칙 신호에만 쓰는 장치)
+        if reason != MANUAL_CLOSE and not self.ai_on() and not p.get("slow"):          # 사람이 끊은 거래와 AI 판단 방식 중의 거래는 '연속 손실 쉼' 계산에서 뺌(쉼은 규칙 신호에만 쓰는 장치)
             g["streak"] = g.get("streak", 0) + 1 if pct <= 0 else 0
         rest = ""
         if g.get("streak", 0) >= LOSS_STREAK_MAX:
@@ -2208,6 +2253,11 @@ class Engine:
                 self.ai_note_close(sym, p, pct, usdt, reason)
             except Exception as e:
                 self.ai_warn("거래 기록 실패", e)
+        if p.get("slow"):
+            try:
+                self.slow_note_close(sym, p, pct, usdt, reason)
+            except Exception as e:
+                self.slow_warn("거래 기록 실패", e)
 
     def close_live(self, sym, price, reason, record=True):
         p = self.state["positions"][sym]
@@ -2759,7 +2809,7 @@ class Engine:
                 reason = "수익 지킴"                              # AI가 손절가를 이익 쪽으로 당겨 둔 자리에서 끝남
             if reason == "손절" and p.get("beMoved"):
                 reason = "본전 정리"                              # 본전 위로 올린 손절에 걸림 — 손절 관찰(넘침·재진입)에 섞이지 않게 따로 부름
-            if not reason and DEEP_CUT_LIVE and p.get("live") and not p.get("ai") and p.get("dcPct") is not None:
+            if not reason and DEEP_CUT_LIVE and p.get("live") and not p.get("ai") and not p.get("slow") and p.get("dcPct") is not None:
                 # 설정 BINANCE_DEEP_CUT=on: 손절폭 4%↑ 실주문이 순손익 -2.5% 이하로 빠지면 끝까지 기다리지 않고 정리
                 # (사유에 '손절'을 넣지 않음 → 손절 넘침·재진입 관찰에 섞이지 않게)
                 reason = "깊은 손실 조기 정리"
@@ -3057,6 +3107,196 @@ class Engine:
     # ---------------- AI 판단 거래 (설정 BINANCE_AI_MODE=on + bot_config.env 의 ANTHROPIC_API_KEY 가 있을 때만) ----------------
     # 종목·방향·금액·청산을 AI가 정함. 규칙 엔진의 1회 금액·칸 수·익절·손절·손실 한도는 AI 주문에 적용하지 않음.
     # 기계가 지키는 것은 위험 대비뿐: ① 24시간 총자산 낙폭 차단 ② 종목별 거래소 보호 손절 ③ 레버리지 1배(코드 고정)
+    # ---------------- 느린 추세 방식 ----------------
+    def slow_mode(self):
+        """설정이 켜져 있는가(AI 판단 방식이 실제로 도는 중이면 AI가 우선)"""
+        return bool(SLOW_MODE and not self.ai_on())
+
+    def slow_on(self):
+        """실제 주문까지 하는가(거래 방식이 '실제 주문'일 때만). 모의일 때는 계획만 계산해 기록"""
+        return bool(self.slow_mode() and self.live_on())
+
+    def slow_warn(self, what, e=None):
+        k = getattr(self, "_slow_warned", {})
+        if time.time() - k.get(what, 0) >= 600:
+            k[what] = time.time()
+            self._slow_warned = k
+            log(f"[느린 추세] {what}" + (f": {str(e)[:140]}" if e is not None else ""))
+        self.state.setdefault("slow", {})["err"] = {"at": int(time.time() * 1000), "what": what, "msg": str(e)[:140] if e is not None else ""}
+
+    def slow_plan(self, now):
+        """종목마다 일봉을 읽어 점수·지금 단계·새 단계를 계산. 주문은 하지 않음"""
+        day0 = int(now // 86400) * 86400 * 1000              # 오늘 UTC 00:00 — 이 뒤에 시작한 봉은 아직 진행 중
+        pos, items = self.state["positions"], []
+        for sym in SLOW_SYMS:
+            it = {"symbol": sym, "cur": 0.0, "new": 0.0}
+            items.append(it)
+            p = pos.get(sym)
+            if p and p.get("live") and not p.get("slow"):
+                it["skip"] = "다른 방식의 실보유가 있음"     # AI·규칙이 열어 둔 포지션은 건드리지 않고 그 종목은 이번에 쉼
+                continue
+            cur = float(p.get("slowLv", 0.0)) if (p and p.get("slow")) else 0.0
+            it["cur"] = it["new"] = cur
+            if sym.replace("1000", "").replace("USDT", "") in cb.PROTECTED_COINS or sym in EXCLUDE:
+                it["skip"] = "보호·제외 종목"
+                continue
+            try:
+                k = get("/fapi/v1/klines", {"symbol": sym, "interval": "1d", "limit": 100})
+                done = [x for x in k if int(x[0]) < day0]
+                if not done or int(done[-1][0]) != day0 - 86400000:
+                    it["skip"] = "어제 일봉이 아직 없음"
+                    continue
+                sc = slow_score([float(x[4]) for x in done])
+            except Exception as e:
+                it["skip"] = f"시세 읽기 실패: {str(e)[:60]}"
+                continue
+            if sc is None:
+                it["skip"] = "일봉이 모자람"
+                continue
+            it.update({"score": round(sc[0], 4), "sc": round(sc[1], 4), "close": float(done[-1][4]), "new": slow_level(sc[0], cur)})
+            time.sleep(0.03)
+        return items
+
+    def slow_open(self, sym, side, usdt, px, level, score):
+        """느린 추세 진입: 시장가 + 거래소 비상 손절(-SLOW_STOP_PCT% 바깥). 익절·시간 제한 없음 — 단계가 바뀔 때만 정리"""
+        long_ = side == "long"
+        if not self.live.filters:
+            self.live.sync()
+            self.live.load_filters()
+        qty, need = self.live.qty_for(sym, usdt, px)
+        if not qty:
+            return 0.0, f"최소 주문 {need:.0f} USDT 미달" if need else "수량 계산 실패"
+        cur = self.state["positions"].get(sym)
+        if cur and not cur.get("live"):
+            self.close_paper(sym, px, "느린 추세 진입으로 모의 정리")
+        self.live.prepare(sym)
+        avg, filled = self.live.market(sym, "BUY" if long_ else "SELL", qty)
+        if filled <= 0 or avg <= 0:
+            return 0.0, "체결 확인 실패"
+        sl_px = avg * (1 - SLOW_STOP_PCT / 100) if long_ else avg * (1 + SLOW_STOP_PCT / 100)
+        p = {"side": side, "entry": avg, "tp": avg * 1000 if long_ else avg / 1000, "sl": sl_px, "usdt": filled * avg, "qty": filled,
+             "live": True, "slow": True, "slowLv": float(level), "slowScore": round(score, 3), "at": int(time.time() * 1000),
+             "deadline": int(time.time()) + 3650 * 86400, "rid": None,
+             "desc": f"느린 추세 / 단계 {level:+g} / 점수 {score:+.2f} / 비상 손절 -{SLOW_STOP_PCT:g}%", "maxFav": 0.0, "sigPx": px}
+        self.state["positions"][sym] = p
+        save_state(self.state)
+        log(f"★[실주문 진입] {sym} {'롱' if long_ else '숏'} {filled} ({filled * avg:.1f} USDT · 느린 추세 단계 {level:+g}, 점수 {score:+.2f}) @ {avg:.6g}")
+        try:
+            self.mkt_mark(sym)                                   # 기록 전용: 진입 때 시장 지표
+        except Exception:
+            pass
+        if not self.arm_stop(sym, p):
+            log(f"[돈 지키기] {sym} 거래소 보호 손절을 못 걸어서 바로 정리")
+            self.close_live(sym, px, "보호 손절 실패로 즉시 정리", record=False)
+            return 0.0, "보호 손절을 못 걸어 바로 정리함"
+        return filled * avg, ""
+
+    def slow_tick(self):
+        """하루 한 번(UTC 00:10 = 한국 09:10 뒤 첫 바퀴, 켠 날은 켠 직후): 단계가 바뀐 종목만 정리 → 진입.
+        거래 방식이 모의면 계획만 계산해 기록(주문 없음). 멈춤 중이면 정리만 하고, 재개되면 진입을 다시 봄"""
+        if not self.slow_mode():
+            return
+        t, now = self.state.setdefault("slow", {}), time.time()
+        if now % 86400 < SLOW_AFTER_SEC:
+            return
+        live = self.slow_on()
+        key = datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%d") + ("/live" if live else "/plan")
+        paused = bool(self.state["guard"].get("paused"))
+        if t.get("doneKey") != key:
+            t["retry"] = 0
+        elif not (live and t.get("redo") and not paused and t.get("retry", 0) < SLOW_RETRY_MAX):
+            return
+        if now - t.get("tryAt", 0) < SLOW_RETRY_SEC and t.get("tryKey") == key:
+            return
+        t["tryAt"], t["tryKey"] = now, key
+        eq, _avail, _ = self.ai_equity()
+        if live and not eq:
+            return self.slow_warn("계좌를 읽지 못해 이번 점검을 미룸(10분 뒤 다시)")
+        items = self.slow_plan(now)
+        n, pos, redo = len(SLOW_SYMS), self.state["positions"], False
+        if live:
+            syms = [it["symbol"] for it in items if it["new"] != it["cur"]]
+            px = prices(syms) if syms else {}
+            for it in items:                                     # 1) 정리 먼저
+                sym, p = it["symbol"], pos.get(it["symbol"])
+                if it["new"] == it["cur"] or not (p and p.get("slow") and p.get("live")):
+                    continue
+                p["slowOut"] = f"단계 {it['cur']:+g} → {it['new']:+g}"
+                self.close_live(sym, px.get(sym) or p["entry"], "추세 변경", record=False)
+                if sym in pos:
+                    it["did"], it["new"], redo = "정리 주문 실패(다음에 다시)", it["cur"], True
+                else:
+                    it["did"] = "정리"
+            used = sum(p.get("usdt", 0.0) for p in pos.values() if p.get("live"))
+            left = max(0.0, eq * 0.97 - used)
+            for it in items:                                     # 2) 진입
+                sym = it["symbol"]
+                if it.get("skip") or it["new"] == 0 or it["new"] == it["cur"] or sym in pos and pos[sym].get("live"):
+                    continue
+                usdt = eq * it["sc"] * abs(it["new"]) / n
+                it["usdt"] = round(usdt, 1)
+                why = ("새 진입 멈춤 중" if paused else "금액이 작음" if usdt < SLOW_MIN_USDT else "증거금 부족" if usdt > left else
+                       "시세 없음" if not px.get(sym) else "")
+                got = 0.0
+                if not why:
+                    try:
+                        got, why = self.slow_open(sym, "long" if it["new"] > 0 else "short", usdt, px[sym], it["new"], it["score"])
+                    except Exception as e:
+                        why = f"주문 실패: {str(e)[:80]}"
+                if got > 0:
+                    left -= got
+                    it["did"], it["usdt"] = (it.get("did", "") + " → " if it.get("did") else "") + "진입", round(got, 1)
+                else:
+                    it["did"] = (it.get("did", "") + " → " if it.get("did") else "") + f"진입 안 함({why})"
+                    it["new"] = 0.0
+                    redo = redo or paused or why.startswith(("주문 실패", "체결 확인", "시세 없음"))
+        else:
+            for it in items:
+                if not it.get("skip") and it["new"] != 0 and eq:
+                    it["usdt"] = round(eq * it["sc"] * abs(it["new"]) / n, 1)
+        t["retry"] = t.get("retry", 0) + (1 if t.get("doneKey") == key else 0)
+        held = [p for p in pos.values() if p.get("slow") and p.get("live")]
+        summ = {"at": int(now * 1000), "live": live, "dataDay": datetime.fromtimestamp(now - 86400, timezone.utc).strftime("%Y-%m-%d"),
+                "equity": round(eq, 2) if eq else None, "items": items,
+                "changed": sum(1 for it in items if it.get("did")), "nLong": sum(1 for p in held if p["side"] == "long"),
+                "nShort": sum(1 for p in held if p["side"] == "short"), "gross": round(sum(p.get("usdt", 0.0) for p in held), 1)}
+        t.update({"doneKey": key, "redo": redo, "last": summ, "err": {}})
+        lg = t.setdefault("log", [])
+        lg.append({k: v for k, v in summ.items() if k != "items"} | {"did": [f"{it['symbol'].replace('USDT', '')} {it['did']}" for it in items if it.get("did")]})
+        del lg[:-30]
+        ledger_append(f"binance_slow_{datetime.now(KST):%Y}.jsonl", {"v": 1, "kind": "run" if live else "plan", **summ})
+        want = [it for it in items if not it.get("skip") and it["new"] != 0]
+        if live:
+            log(f"[느린 추세] 점검: 바뀐 종목 {summ['changed']}개 · 보유 롱 {summ['nLong']}·숏 {summ['nShort']} · 합 {summ['gross']:.0f} USDT"
+                + (" · 못 한 것이 있어 10분 뒤 다시 봄" if redo and not paused else ""))
+        else:
+            log(f"[느린 추세] 계획만 계산(거래 방식이 모의): 롱 {sum(1 for it in want if it['new'] > 0)}개 · 숏 {sum(1 for it in want if it['new'] < 0)}개 · "
+                + ", ".join(f"{it['symbol'].replace('USDT', '')} {it['new']:+g}(점수 {it['score']:+.2f}, 비중 {it['sc']:.2f})" for it in want)[:900])
+        save_state(self.state)
+
+    def slow_note_close(self, sym, p, pct, usdt, reason):
+        t = self.state.setdefault("slow", {})
+        h = t.setdefault("hist", [])
+        h.append({"t": datetime.now(KST).strftime("%m-%d %H:%M"), "symbol": sym, "side": p["side"], "usdt": round(p.get("usdt", 0), 1),
+                  "pnlPct": round(pct, 2), "pnlUsdt": round(usdt, 2), "heldDays": round((time.time() * 1000 - p["at"]) / 86400000, 1),
+                  "lv": p.get("slowLv"), "out": reason + (f": {p['slowOut']}" if p.get("slowOut") else "")})
+        del h[:-40]
+        s = t.setdefault("stat", {"n": 0, "wins": 0, "pnlUsdt": 0.0})
+        s["n"] += 1
+        s["wins"] += 1 if pct > 0 else 0
+        s["pnlUsdt"] = round(s["pnlUsdt"] + usdt, 3)
+
+    def slow_view(self):
+        t = self.state.get("slow") or {}
+        last = t.get("last") or {}
+        return {"mode": bool(SLOW_MODE), "on": self.slow_on(), "symN": len(SLOW_SYMS), "stopPct": SLOW_STOP_PCT, "guardPct": AI_GUARD_PCT,
+                "at": last.get("at") or 0, "live": bool(last.get("live")), "dataDay": last.get("dataDay") or "", "equity": last.get("equity"),
+                "nLong": last.get("nLong", 0), "nShort": last.get("nShort", 0), "gross": last.get("gross", 0), "changed": last.get("changed", 0),
+                "items": [{k: it.get(k) for k in ("symbol", "score", "sc", "cur", "new", "usdt", "did", "skip") if it.get(k) is not None}
+                          for it in (last.get("items") or [])],
+                "stat": t.get("stat") or {"n": 0, "wins": 0, "pnlUsdt": 0.0}, "hist": (t.get("hist") or [])[-20:], "log": (t.get("log") or [])[-10:],
+                "drop24": (self.state.get("ai") or {}).get("drop24"), "err": t.get("err") or {}}
+
     def ai_on(self):
         return bool(AI_MODE and self.cfg.get("ANTHROPIC_API_KEY") and self.live_on())
 
@@ -3079,7 +3319,7 @@ class Engine:
     def ai_guard(self):
         """위험 차단: 최근 24시간 총자산 최고점에서 AI_GUARD_PCT% 넘게 줄면 실보유를 모두 정리하고 새 진입을 멈춤(대시보드 '거래 재개'를 누를 때까지).
         한 번 잘못 읽힌 값으로 발동하지 않게 서로 다른 조회 2번 연속일 때만 발동"""
-        if not self.ai_on():
+        if not (self.ai_on() or self.slow_on()):
             return
         eq, _, at = self.ai_equity()
         if not eq or eq <= 0:
@@ -3118,6 +3358,8 @@ class Engine:
             except Exception as e:
                 log(f"[경고] {s} 위험 차단 정리 실패(거래소 보호 손절은 그대로): {str(e)[:120]}")
         left = [s for s in syms if s in self.state["positions"]]
+        if SLOW_MODE:
+            self.state.setdefault("slow", {}).update({"redo": True, "retry": 0})   # 재개되면 느린 추세가 빈 상태에서 다시 봄
         a.update({"guardAt": int(now * 1000), "guardN": 0, "eqHist": [[int(now), round(eq, 2)]]})   # 재개 뒤에는 지금 총자산부터 다시 잼
         ev = {"at": int(now * 1000), "guard": True, "view": f"위험 차단 발동: 24시간 총자산 {peak:.1f} → {eq:.1f} USDT ({drop:.1f}%, 한도 -{AI_GUARD_PCT:g}%). 실보유를 모두 정리하고 멈춤",
               "done": [{"do": "close", "symbol": s, "why": "위험 차단"} for s in syms if s not in left], "skipped": []}
@@ -3744,7 +3986,8 @@ class Engine:
                         "pnlPct": pct, "at": p["at"], "deadline": p["deadline"] * 1000, "desc": p["desc"],
                         "stopPx": p.get("stopPx"), "p": p.get("p"), "fundPct": p.get("fundPct"),
                         "usdt": round(float(p.get("usdt") or 0), 2), "maxFav": round(p.get("maxFav", 0.0), 2),
-                        "beMoved": bool(p.get("beMoved")), "ai": bool(p.get("ai")), "aiTp": p.get("aiTp")})
+                        "beMoved": bool(p.get("beMoved")), "ai": bool(p.get("ai")), "aiTp": p.get("aiTp"),
+                        "slow": bool(p.get("slow")), "slowLv": p.get("slowLv")})
         g, evo, now = self.state["guard"], self.state["evo"], time.time()
         ll = self.live_day()
         rest = max(g.get("restUntil", 0), g.get("blockUntil", 0))
@@ -3841,6 +4084,7 @@ class Engine:
             "exposure": self.exposure_view(),
             "trendPaper": self.trend_view(),
             "ai": self.ai_view(),
+            "slow": self.slow_view(),
             "cmd": self.state.get("cmd") or {}, "cmdLog": (self.state.get("cmdLog") or [])[-8:],
             "cmdPollSec": CMD_POLL_SEC, "cmdMaxAgeSec": CMD_MAX_AGE_SEC,
             "bridge": bool(self.bridge_on() and self.state.get("bridgeInit")),
@@ -4068,6 +4312,10 @@ class Engine:
                     self.ai_tick()                       # AI 방식일 때만: 정해진 간격으로 AI 판단 → 진입·정리
                 except Exception as e:
                     self.ai_warn("이번 판단 실패(보유분의 거래소 손절은 그대로)", e)
+                try:
+                    self.slow_tick()                     # 느린 추세 방식일 때만: 하루 한 번 단계가 바뀐 종목 정리·진입
+                except Exception as e:
+                    self.slow_warn("이번 점검 실패(보유분의 거래소 손절은 그대로)", e)
                 self.scan()
                 self.upload()
                 self.bridge_poll()
