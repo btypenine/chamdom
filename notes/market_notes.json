@@ -626,6 +626,13 @@
     "https://news.bitcoin.com/market-updates/bitcoins-weekend-price-rally-above-47k-masks-mounting-christmas-selling-pressure/"
    ],
    "confirmed": false
+  },
+  {
+   "at": "2026-12-23T06:33:00+09:00",
+   "btcMove": "1h 약 +2%(BTC 2시간 +5.58%, 24h +6.68%, BTC 약 47,847)",
+   "summary": "사실: 05~06시대에도 BTC 상승 지속(2시간 +5.6%). 이 시각을 직접 설명하는 뉴스는 찾지 못함. 추정: 연말 얇은 유동성 속 숏 청산 연쇄 가능성. 원인 미확인.",
+   "sources": [],
+   "confirmed": false
   }
  ]
 }
