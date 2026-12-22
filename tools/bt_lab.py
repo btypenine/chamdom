@@ -365,86 +365,83 @@ def carry_rotate(F, C, k=3, look=7, every=7, floor=0.08):
     return r, held
 
 
+def tsmom_o(C, look, off, every=7):
+    n, m = C.shape
+    P = np.zeros((n, m))
+    for d in range(look, m):
+        if d % every == off:
+            with np.errstate(invalid="ignore"):
+                r = C[:, d] / C[:, d - look] - 1
+            P[:, d] = np.where(np.isfinite(r), np.sign(r), 0)
+        else:
+            P[:, d] = P[:, d - 1]
+    return P
+
+
 def main():
+    """실험 21c: '최근 N일 방향' 추세 방식이 설정을 바꿔도 버티는지 (기간 N 6가지 x 갈아타는 요일 7가지 x 종목 묶음 2가지 x 롱숏/롱만)"""
     t0 = time.time()
     kl, fu = synth() if SELFTEST else load()
-    got = {s: len(kl[s]) for s in SYMS}
     days, O, H, L, C, F, last_f = build(kl, fu)
     m = len(days)
     dk = lambda t: datetime.fromtimestamp(t / 1000, timezone.utc).strftime("%Y-%m-%d")
-    print(f"[실험 21] 자료 {dk(days[0])} ~ {dk(days[-1])} ({m}일), 종목 {sum(1 for s in SYMS if got[s] > 100)}/{len(SYMS)}개, "
-          f"펀딩비 내역은 {dk(days[last_f]) if last_f >= 0 else '없음'}까지(그 뒤는 직전 30일 평균으로 채움) · 받는 데 {time.time() - t0:.0f}초")
-    short = [s for s in SYMS if got[s] < m - 5]
-    if short:
-        print("  자료가 짧은 종목:", ", ".join(f"{s.replace('USDT', '')}({got[s]}일)" for s in short))
-    res = {"from": dk(days[0]), "to": dk(days[-1]), "days": m, "fundingTo": dk(days[last_f]) if last_f >= 0 else None, "rows": {}}
-    warm = 110                                           # 모든 방식이 준비된 뒤부터 같은 기간으로 비교
+    print(f"[실험 21c] 자료 {dk(days[0])} ~ {dk(days[-1])} ({m}일), 종목 {len(SYMS)}개")
+    warm = 110
+    res = {"from": dk(days[0]), "to": dk(days[-1]), "rows": {}}
+    majors = [SYMS.index(x) for x in "BTCUSDT ETHUSDT BNBUSDT SOLUSDT XRPUSDT DOGEUSDT ADAUSDT LINKUSDT".split()]
+    mask8 = np.zeros((len(SYMS), 1))
+    mask8[majors] = 1.0
+    sc = vol_scale(C)
 
-    def add(name, r, turn=None, gross=None, group=""):
-        s = stats(r, days, turn, gross, start=warm)
-        res["rows"][name] = {"group": group, **(s or {})}
-        print(line(name, s))
+    def weights(P, uni, long_only):
+        P2 = np.maximum(P, 0) if long_only else P
+        ok = np.isfinite(sc) & ((mask8 > 0) if uni == 8 else True)
+        live = np.sum(ok, axis=0)
+        return np.where(ok, P2 * sc, 0.0) / np.maximum(live, 1)
 
-    print("\n== 비교 기준 ==")
-    bi = SYMS.index("BTCUSDT")
-    Wb = np.zeros_like(C)
-    Wb[bi] = 1.0
-    add("BTC 그냥 보유(선물 롱 1배)", *simulate(Wb, O, C, F), group="기준")
-    live = np.sum(np.isfinite(C), axis=0)
-    We = np.where(np.isfinite(C), 1.0, 0.0) / np.maximum(live, 1)
-    add("전 종목 고르게 보유", *simulate(We, O, C, F), group="기준")
+    def yr(r, y0):
+        cut = [x for x, t in zip(r[warm:], days[warm:]) if datetime.fromtimestamp(t / 1000, timezone.utc).year >= y0]
+        if len(cut) < 60:
+            return 0.0, 0.0
+        a = np.asarray(cut)
+        return (float(np.prod(1 + a)) ** (365.0 / len(a)) - 1) * 100, float(np.mean(a)) / float(np.std(a, ddof=1)) * math.sqrt(365)
 
-    print("\n== 방식 ② 큰 추세 따라가기 (일봉, 변동성에 맞춘 비중, 전체 1배 이내) ==")
-    trend = [("돈치안 20일 돌파(10일 이탈)", donchian(H, L, C, 20, 10)), ("돈치안 55일 돌파(20일 이탈)", donchian(H, L, C, 55, 20)),
-             ("이동평균 20/100 교차", ema_cross(C, 20, 100)), ("최근 30일 방향(매주)", tsmom(C, 30)), ("최근 90일 방향(매주)", tsmom(C, 90))]
-    Wens = sum(to_weights(P, C) for _, P in trend) / len(trend)
-    add("다섯 가지 묶음(평균) · 롱·숏", *simulate(Wens, O, C, F), group="추세")
-    add("다섯 가지 묶음(평균) · 롱만", *simulate(np.maximum(Wens, 0), O, C, F), group="추세")
-    add("다섯 가지 묶음 · 비용 2배로 가정", *simulate(Wens, O, C, F, cost=COST * 2), group="추세")
-    two = np.zeros_like(C)
-    two[[SYMS.index("BTCUSDT"), SYMS.index("ETHUSDT")]] = 1.0
-    for nm, P in trend:
-        sc2 = vol_scale(C)
-        W2 = np.where(np.isfinite(sc2), P * sc2, 0.0) * two / 2
-        add(nm + " · BTC·ETH만 롱·숏", *simulate(W2, O, C, F), group="추세")
-    for nm, P in trend:
-        add(nm + " · 롱·숏", *simulate(to_weights(P, C), O, C, F), group="추세")
-        add(nm + " · 롱만", *simulate(to_weights(P, C, True), O, C, F), group="추세")
-        add(nm + " · 숏만", *simulate(to_weights(-np.maximum(-P, 0), C), O, C, F), group="추세")
+    looks = [14, 21, 30, 45, 60, 90]
+    grid = {}
+    for uni in (20, 8):
+        for lo in (False, True):
+            print(f"\n== 종목 {uni}개 · {'롱만' if lo else '롱·숏'} : 기간 N(줄) x 갈아타는 요일(7가지) 의 샤프(전체 기간) / 2024년 이후 샤프 ==")
+            allS, all24 = [], []
+            for look in looks:
+                row, row24 = [], []
+                for off in range(7):
+                    W = weights(tsmom_o(C, look, off), uni, lo)
+                    r, _, _ = simulate(W, O, C, F)
+                    s = stats(r, days, start=warm)
+                    row.append(s["sharpe"])
+                    row24.append(yr(r, 2024)[1])
+                    grid[(uni, lo, look, off)] = W
+                allS += row
+                all24 += row24
+                print(f"  N={look:3d}일  전체: " + " ".join(f"{v:+.2f}" for v in row) + f"  (중간 {np.median(row):+.2f})   2024~: " + " ".join(f"{v:+.2f}" for v in row24) + f"  (중간 {np.median(row24):+.2f})")
+            key = f"uni{uni}_{'long' if lo else 'ls'}"
+            res["rows"][key] = {"medianSharpe": float(np.median(allS)), "minSharpe": float(np.min(allS)), "maxSharpe": float(np.max(allS)),
+                                "posShare": float(np.mean(np.asarray(allS) > 0)), "median2024": float(np.median(all24)), "posShare2024": float(np.mean(np.asarray(all24) > 0))}
+            print(f"  42가지 요약: 전체 기간 샤프 중간 {np.median(allS):+.2f} (최저 {np.min(allS):+.2f} ~ 최고 {np.max(allS):+.2f}), +인 비율 {np.mean(np.asarray(allS) > 0) * 100:.0f}% | "
+                  f"2024년 이후 샤프 중간 {np.median(all24):+.2f} (최저 {np.min(all24):+.2f} ~ 최고 {np.max(all24):+.2f}), +인 비율 {np.mean(np.asarray(all24) > 0) * 100:.0f}%")
 
-    print("\n== 방식 ③ 강한 코인 롱 + 약한 코인 숏 (매주, 각 5종목, 합 1배) ==")
-    for look in (7, 28, 90):
-        add(f"최근 {look}일 강한 것 롱·약한 것 숏", *simulate(cross_mom(C, look), O, C, F), group="상대강도")
-    add("최근 7일 약한 것 롱·강한 것 숏(반대)", *simulate(cross_mom(C, 7, reverse=True), O, C, F), group="상대강도")
-
-    print("\n== 방식 ① 펀딩비 받기 (현물 매수 + 선물 숏, 포지션 금액 대비 · 총자금 대비는 절반) ==")
-    ei = SYMS.index("ETHUSDT")
-    add("BTC·ETH 계속 보유", carry_static(F, [bi, ei]), group="펀딩")
-    add("BTC만 계속 보유", carry_static(F, [bi]), group="펀딩")
-    rr, held = carry_rotate(F, C)
-    add("매주 펀딩비 상위 3종목(연 8% 넘을 때만)", rr, group="펀딩")
-    res["carryHeld"] = float(np.mean(held[warm:]))
-    print(f"  갈아타기 방식이 포지션을 들고 있던 비율: {res['carryHeld'] * 100:.0f}%")
-    print("  종목별 펀딩비(연 환산 %, 숏이 받는 쪽이 +):")
-    fy = {}
-    for i, s in enumerate(SYMS):
-        by = {}
-        for d in range(m):
-            if np.isfinite(C[i, d]):
-                y = datetime.fromtimestamp(days[d] / 1000, timezone.utc).year
-                by.setdefault(y, []).append(F[i, d])
-        fy[s] = {str(y): round(float(np.mean(v)) * 365 * 100, 1) for y, v in sorted(by.items())}
-        l30 = float(np.mean(F[i, max(0, last_f - 29):last_f + 1])) * 365 * 100 if last_f >= 30 else 0.0
-        l90 = float(np.mean(F[i, max(0, last_f - 89):last_f + 1])) * 365 * 100 if last_f >= 90 else 0.0
-        neg = float(np.mean(F[i, :last_f + 1] < 0)) * 100 if last_f >= 0 else 0.0
-        fy[s].update({"last30": round(l30, 1), "last90": round(l90, 1), "negDays": round(neg)})
-        if i < 8:
-            print(f"    {s.replace('USDT', ''):5s} " + " ".join(f"{y}:{v:+.1f}" for y, v in fy[s].items() if y.isdigit())
-                  + f" | 최근 90일 {l90:+.1f} · 최근 30일 {l30:+.1f} · 음수인 날 {neg:.0f}%")
-    res["funding"] = fy
-    allv = [fy[s]["last30"] for s in SYMS]
-    print(f"  26종목 최근 30일 펀딩비(연 환산): 중간값 {float(np.median(allv)):+.1f}%, 가장 높은 3개 평균 {float(np.mean(sorted(allv)[-3:])):+.1f}%")
-
+    print("\n== 고르지 않고 전부 섞은 판 (기간 21·30·45·60일 x 요일 7가지의 평균 비중) — 실제로 돌린다면 이 모양 ==")
+    for uni in (20, 8):
+        for lo in (False, True):
+            W = sum(grid[(uni, lo, look, off)] for look in (21, 30, 45, 60) for off in range(7)) / 28.0
+            for label, kw, Wx in (("", {}, W), (" · 비용 2배", {"cost": COST * 2}, W), (" · 하루 늦게 체결", {}, np.concatenate([np.zeros((W.shape[0], 1)), W[:, :-1]], axis=1))):
+                r, turn, gross = simulate(Wx, O, C, F, **kw)
+                s = stats(r, days, turn, gross, start=warm)
+                a24, s24 = yr(r, 2024)
+                name = f"섞은 판 · 종목 {uni}개 · {'롱만' if lo else '롱·숏'}{label}"
+                res["rows"][name] = {**s, "cagr2024": a24, "sharpe2024": s24}
+                yy = " ".join(f"{y}:{v:+.0f}%" for y, v in s["years"].items())
+                print(f"{name:34s} 연 {s['cagr']:+6.1f}% 낙폭 {s['mdd']:6.1f}% 샤프 {s['sharpe']:+.2f} (t {s['t']:+.2f}) | 2024년 이후 연 {a24:+.1f}% 샤프 {s24:+.2f} | {yy} | 회전 {s['turnYr']:.0f}배/년 노출 {s['gross']:.2f}배")
     with open("bt_summary.json", "w", encoding="utf-8") as f:
         json.dump(res, f, ensure_ascii=False, indent=1)
     print(f"\n끝 · {time.time() - t0:.0f}초")
