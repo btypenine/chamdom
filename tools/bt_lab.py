@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""bt-lab 실험 21: 성격이 다른 방식 세 가지를 3년 실제 자료로 검증 (대표님 요청 12-22 "수익이 나는 방법 다시 검토해")
+"""bt-lab 실험 21b(기간을 7년으로 늘림: 2020-01-01 ~ 어제, 2020년에 이미 있던 20종목 · 추세 묶음과 BTC·ETH만 한 변형 추가)
+bt-lab 실험 21: 성격이 다른 방식 세 가지를 3년 실제 자료로 검증 (대표님 요청 12-22 "수익이 나는 방법 다시 검토해")
 배경: AI 적극 방식 8일 1,859건 = 수수료 전 건당 -0.011% ± 0.023(우위 없음), 수수료만큼 손실. 규칙 방식(15분봉)도 145일 검증에서 우위 없음.
       → 15분~몇 시간 단위로 방향을 맞히는 방식은 접고, 성격이 다른 방식에 근거가 있는지 봄.
 방식 ① 펀딩비 받기: 현물 매수 + 선물 숏(가격 방향과 무관), 받는 것은 펀딩비. BTC·ETH 고정 / 매주 펀딩비 높은 3종목으로 갈아타기
@@ -20,8 +21,8 @@ import numpy as np
 SELFTEST = os.environ.get("LAB_SELFTEST") == "1"
 ARCH = "https://data.binance.vision/data/futures/um"
 SYMS = """BTCUSDT ETHUSDT BNBUSDT SOLUSDT XRPUSDT DOGEUSDT ADAUSDT AVAXUSDT LINKUSDT LTCUSDT BCHUSDT DOTUSDT TRXUSDT
-UNIUSDT ATOMUSDT NEARUSDT ETCUSDT XLMUSDT FILUSDT APTUSDT ARBUSDT OPUSDT SUIUSDT INJUSDT AAVEUSDT HBARUSDT""".split()
-START = date(2023, 12, 1)
+UNIUSDT ATOMUSDT NEARUSDT ETCUSDT XLMUSDT FILUSDT AAVEUSDT""".split()
+START = date(2020, 1, 1)
 END = datetime.now(timezone.utc).date() - timedelta(days=1)
 COST = 0.0007                 # 선물 한쪽: 수수료 0.05% + 밀림 0.02%
 CARRY_COST = 0.0019           # 펀딩비 받기 한쪽: 현물 0.10% + 선물 0.05% + 밀림 0.02% x 2
@@ -204,6 +205,11 @@ def stats(r, days, turn=None, gross=None, start=0):
         y = datetime.fromtimestamp(t / 1000, timezone.utc).year
         by[y] = by.get(y, 1.0) * (1 + x)
     out["years"] = {str(y): round((v - 1) * 100, 1) for y, v in sorted(by.items())}
+    out["posYears"] = sum(1 for v in by.values() if v > 1)
+    cut = [x for x, t in zip(r, dd) if datetime.fromtimestamp(t / 1000, timezone.utc).year >= 2024]
+    if len(cut) > 60:
+        sc = float(np.std(cut, ddof=1))
+        out["t2024"] = float(np.mean(cut)) / (sc / math.sqrt(len(cut))) if sc > 0 else 0.0
     h = n // 2
     for k, seg in (("h1", r[:h]), ("h2", r[h:])):
         s2 = float(np.std(seg, ddof=1))
@@ -220,7 +226,7 @@ def line(name, s):
     yy = " ".join(f"{y}:{v:+.0f}%" for y, v in s["years"].items())
     extra = f" 회전 {s['turnYr']:.0f}배/년 평균노출 {s['gross']:.2f}배" if "turnYr" in s else ""
     return (f"{name:38s} 연 {s['cagr']:+6.1f}% 누적 {s['total']:+7.1f}% 최대낙폭 {s['mdd']:6.1f}% 샤프 {s['sharpe']:+.2f} (t {s['t']:+.2f}) "
-            f"앞·뒤 절반 {s['h1']:+.2f}/{s['h2']:+.2f} | {yy} |{extra}")
+            f"2024년 이후 t {s.get('t2024', 0):+.2f} · 오른 해 {s['posYears']}/{len(s['years'])} | {yy} |{extra}")
 
 
 def vol_scale(C, win=30):
@@ -386,11 +392,21 @@ def main():
     add("BTC 그냥 보유(선물 롱 1배)", *simulate(Wb, O, C, F), group="기준")
     live = np.sum(np.isfinite(C), axis=0)
     We = np.where(np.isfinite(C), 1.0, 0.0) / np.maximum(live, 1)
-    add("26종목 고르게 보유", *simulate(We, O, C, F), group="기준")
+    add("전 종목 고르게 보유", *simulate(We, O, C, F), group="기준")
 
     print("\n== 방식 ② 큰 추세 따라가기 (일봉, 변동성에 맞춘 비중, 전체 1배 이내) ==")
     trend = [("돈치안 20일 돌파(10일 이탈)", donchian(H, L, C, 20, 10)), ("돈치안 55일 돌파(20일 이탈)", donchian(H, L, C, 55, 20)),
              ("이동평균 20/100 교차", ema_cross(C, 20, 100)), ("최근 30일 방향(매주)", tsmom(C, 30)), ("최근 90일 방향(매주)", tsmom(C, 90))]
+    Wens = sum(to_weights(P, C) for _, P in trend) / len(trend)
+    add("다섯 가지 묶음(평균) · 롱·숏", *simulate(Wens, O, C, F), group="추세")
+    add("다섯 가지 묶음(평균) · 롱만", *simulate(np.maximum(Wens, 0), O, C, F), group="추세")
+    add("다섯 가지 묶음 · 비용 2배로 가정", *simulate(Wens, O, C, F, cost=COST * 2), group="추세")
+    two = np.zeros_like(C)
+    two[[SYMS.index("BTCUSDT"), SYMS.index("ETHUSDT")]] = 1.0
+    for nm, P in trend:
+        sc2 = vol_scale(C)
+        W2 = np.where(np.isfinite(sc2), P * sc2, 0.0) * two / 2
+        add(nm + " · BTC·ETH만 롱·숏", *simulate(W2, O, C, F), group="추세")
     for nm, P in trend:
         add(nm + " · 롱·숏", *simulate(to_weights(P, C), O, C, F), group="추세")
         add(nm + " · 롱만", *simulate(to_weights(P, C, True), O, C, F), group="추세")
