@@ -378,70 +378,165 @@ def tsmom_o(C, look, off, every=7):
     return P
 
 
+# ---------------- 실험 21d: 엔진에 넣을 모양 그대로 ----------------
+LOOKS, SMOOTH, VOL_DAYS, STOP = (21, 30, 45, 60), 7, 30, 0.30
+MIN_NOTIONAL = {"BTCUSDT": 100.0, "ETHUSDT": 20.0}
+
+
+def trend_score(c):
+    """c = 끝난 날의 종가 목록(오래된 것 → 최근). → (점수 -1~+1, 비중 줄임 0~1) 또는 None"""
+    need = max(LOOKS) + SMOOTH
+    if len(c) < need + 1 or any(not (x > 0) for x in c[-(need + 1):]):
+        return None
+    tot = 0
+    for look in LOOKS:
+        for k in range(SMOOTH):
+            a, b = c[-1 - k], c[-1 - k - look]
+            tot += 1 if a > b else (-1 if a < b else 0)
+    score = tot / float(len(LOOKS) * SMOOTH)
+    r = [c[i] / c[i - 1] - 1 for i in range(len(c) - VOL_DAYS, len(c))]
+    mu = sum(r) / len(r)
+    vol = math.sqrt(sum((x - mu) ** 2 for x in r) / (len(r) - 1)) * math.sqrt(365)
+    return score, (min(1.0, VOL_TARGET / vol) if vol > 0 else 0.0)
+
+
+def trend_level(score, cur, hyst=0.35):
+    q = round(score * 2) / 2.0
+    q = max(-1.0, min(1.0, q))
+    return q if (q != cur and abs(score - cur) >= hyst) else cur
+
+
+def run_exact(days, O, H, L, C, F, syms, equity0=709.0, hyst=0.35, stop=STOP, warm=110, minmul=1.0, guard=None):
+    idx = [SYMS.index(s) for s in syms]
+    n, m = len(idx), len(days)
+    cash, pos = equity0, {}                      # pos[i] = [side, entry, qty, level]
+    eq = np.full(m, equity0)
+    fees = trades = stops = skipped = 0.0
+    gross = np.zeros(m)
+    paused_until = -1
+    for d in range(1, m):
+        # 1) 어제 종가까지로 정한 목표를 오늘 시가에 체결
+        if d - 1 >= warm:
+            equity = cash + sum((1 if p[0] > 0 else -1) * p[2] * (O[i, d] - p[1]) for i, p in pos.items() if np.isfinite(O[i, d]))
+            for i in idx:
+                if not np.isfinite(O[i, d]):
+                    continue
+                col = C[i, :d]
+                col = col[np.isfinite(col)]
+                ts = trend_score(list(col[-(max(LOOKS) + SMOOTH + VOL_DAYS + 2):]))
+                if ts is None:
+                    continue
+                score, sc = ts
+                cur = pos[i][3] if i in pos else 0.0
+                new = trend_level(score, cur, hyst)
+                if d <= paused_until:
+                    new = 0.0
+                if new == cur:
+                    continue
+                px = O[i, d]
+                if i in pos:
+                    sd, en, q, _ = pos.pop(i)
+                    cash += sd * q * (px - en) - q * px * COST
+                    fees += q * px * COST
+                    trades += 1
+                if new != 0:
+                    usdt = equity * sc * abs(new) / n
+                    need = MIN_NOTIONAL.get(SYMS[i], 5.0) * 1.1 * minmul
+                    if usdt >= max(need, 10.0):
+                        q = usdt / px
+                        pos[i] = [1 if new > 0 else -1, px, q, new]
+                        cash -= usdt * COST
+                        fees += usdt * COST
+                    else:
+                        skipped += 1
+        # 2) 하루 동안: 비상 손절, 펀딩비, 평가
+        for i in list(pos):
+            sd, en, q, _ = pos[i]
+            if not np.isfinite(C[i, d]):
+                continue
+            hit = (L[i, d] <= en * (1 - stop)) if sd > 0 else (H[i, d] >= en * (1 + stop))
+            if hit:
+                px = en * (1 - stop) if sd > 0 else en * (1 + stop)
+                cash += sd * q * (px - en) - q * px * COST
+                fees += q * px * COST
+                trades += 1
+                stops += 1
+                pos.pop(i)
+                continue
+            cash -= sd * q * C[i, d] * F[i, d]
+        e = cash + sum(p[0] * p[2] * (C[i, d] - p[1]) for i, p in pos.items() if np.isfinite(C[i, d]))
+        eq[d] = e
+        gross[d] = sum(p[2] * C[i, d] for i, p in pos.items() if np.isfinite(C[i, d])) / e if e > 0 else 0
+        if guard and eq[d - 1] > 0 and e / eq[d - 1] - 1 <= -guard:      # 하루 -5% 차단: 전부 정리하고 7일 쉼(사람이 다시 켜는 것을 7일로 가정)
+            for i in list(pos):
+                sd, en, q, _ = pos.pop(i)
+                cash += sd * q * (C[i, d] - en) - q * C[i, d] * COST
+                fees += q * C[i, d] * COST
+                trades += 1
+            eq[d] = cash
+            paused_until = d + 7
+    r = np.zeros(m)
+    r[1:] = eq[1:] / eq[:-1] - 1
+    yrs = (m - warm) / 365.0
+    s = stats(r, days, start=warm)
+    cut = [x for x, t in zip(r[warm:], days[warm:]) if datetime.fromtimestamp(t / 1000, timezone.utc).year >= 2024]
+    a = np.asarray(cut)
+    s.update({"end": float(eq[-1]), "tradesYr": trades / yrs, "feesYr": fees / yrs, "stops": stops, "skipped": skipped, "gross": float(np.mean(gross[warm:])),
+              "cagr2024": (float(np.prod(1 + a)) ** (365.0 / len(a)) - 1) * 100 if len(a) > 60 else 0.0,
+              "sharpe2024": float(np.mean(a)) / float(np.std(a, ddof=1)) * math.sqrt(365) if len(a) > 60 else 0.0,
+              "worstDay": float(np.min(r[warm:])) * 100, "days5": int(np.sum(r[warm:] <= -0.05)), "days3": int(np.sum(r[warm:] <= -0.03)),
+              "worstMonth": float(min((eq[d] / eq[d - 30] - 1) for d in range(warm + 30, m))) * 100,
+              "worstYearRoll": float(min((eq[d] / eq[d - 365] - 1) for d in range(warm + 365, m))) * 100,
+              "lossYearShare": float(np.mean([eq[d] / eq[d - 365] - 1 < 0 for d in range(warm + 365, m)])) * 100})
+    return s, pos, eq
+
+
 def main():
-    """실험 21c: '최근 N일 방향' 추세 방식이 설정을 바꿔도 버티는지 (기간 N 6가지 x 갈아타는 요일 7가지 x 종목 묶음 2가지 x 롱숏/롱만)"""
+    """실험 21d: 엔진에 넣을 모양 그대로(점수 5단계·바뀔 때만 전부 정리 후 다시 진입·최소 주문 금액·비상 손절 30%·시작 709 USDT)"""
     t0 = time.time()
     kl, fu = synth() if SELFTEST else load()
     days, O, H, L, C, F, last_f = build(kl, fu)
     m = len(days)
     dk = lambda t: datetime.fromtimestamp(t / 1000, timezone.utc).strftime("%Y-%m-%d")
-    print(f"[실험 21c] 자료 {dk(days[0])} ~ {dk(days[-1])} ({m}일), 종목 {len(SYMS)}개")
-    warm = 110
+    print(f"[실험 21d] 자료 {dk(days[0])} ~ {dk(days[-1])} ({m}일)")
+    u18 = [s for s in SYMS if s not in ("BTCUSDT", "XRPUSDT")]
+    u8 = "ETHUSDT BNBUSDT SOLUSDT DOGEUSDT ADAUSDT LINKUSDT AVAXUSDT LTCUSDT".split()
     res = {"from": dk(days[0]), "to": dk(days[-1]), "rows": {}}
-    majors = [SYMS.index(x) for x in "BTCUSDT ETHUSDT BNBUSDT SOLUSDT XRPUSDT DOGEUSDT ADAUSDT LINKUSDT".split()]
-    mask8 = np.zeros((len(SYMS), 1))
-    mask8[majors] = 1.0
-    sc = vol_scale(C)
 
-    def weights(P, uni, long_only):
-        P2 = np.maximum(P, 0) if long_only else P
-        ok = np.isfinite(sc) & ((mask8 > 0) if uni == 8 else True)
-        live = np.sum(ok, axis=0)
-        return np.where(ok, P2 * sc, 0.0) / np.maximum(live, 1)
+    def show(name, s):
+        res["rows"][name] = s
+        yy = " ".join(f"{y}:{v:+.0f}%" for y, v in s["years"].items())
+        print(f"{name:40s} 연 {s['cagr']:+6.1f}% 낙폭 {s['mdd']:6.1f}% 샤프 {s['sharpe']:+.2f} (t {s['t']:+.2f}) | 2024~ 연 {s['cagr2024']:+.1f}% 샤프 {s['sharpe2024']:+.2f} | {yy}")
+        print(f"{'':40s} 709 → {s['end']:.0f} USDT · 거래 {s['tradesYr']:.0f}회/년 · 수수료 {s['feesYr']:.1f} USDT/년 · 평균 노출 {s['gross']:.2f}배 · 비상 손절 {s['stops']:.0f}회 · 최소금액 미달 {s['skipped']:.0f}회 · "
+              f"최악의 하루 {s['worstDay']:.1f}% · 하루 -5% 이하 {s['days5']}일(-3% 이하 {s['days3']}일) · 최악의 30일 {s['worstMonth']:.1f}% · 최악의 1년 {s['worstYearRoll']:.1f}% · 1년 뒤 손실이었던 비율 {s['lossYearShare']:.0f}%")
 
-    def yr(r, y0):
-        cut = [x for x, t in zip(r[warm:], days[warm:]) if datetime.fromtimestamp(t / 1000, timezone.utc).year >= y0]
-        if len(cut) < 60:
-            return 0.0, 0.0
-        a = np.asarray(cut)
-        return (float(np.prod(1 + a)) ** (365.0 / len(a)) - 1) * 100, float(np.mean(a)) / float(np.std(a, ddof=1)) * math.sqrt(365)
+    print("\n== 엔진에 넣을 모양 (18종목 = 20종목에서 BTC·XRP 뺌, 시작 709 USDT) ==")
+    base, pos, eq = run_exact(days, O, H, L, C, F, u18)
+    show("기본(바꾸는 문턱 0.35)", base)
+    show("하루 -5% 차단 넣음(전부 정리, 7일 쉼)", run_exact(days, O, H, L, C, F, u18, guard=0.05)[0])
+    show("문턱 0.25", run_exact(days, O, H, L, C, F, u18, hyst=0.25)[0])
+    show("문턱 0.45", run_exact(days, O, H, L, C, F, u18, hyst=0.45)[0])
+    show("비상 손절 20%", run_exact(days, O, H, L, C, F, u18, stop=0.20)[0])
+    show("비상 손절 없음", run_exact(days, O, H, L, C, F, u18, stop=9.0)[0])
+    show("시작 금액 300 USDT(최소 금액 영향)", run_exact(days, O, H, L, C, F, u18, equity0=300.0)[0])
+    show("주요 8종목만", run_exact(days, O, H, L, C, F, u8)[0])
+    show("20종목(BTC·XRP 포함, 최소 금액 적용)", run_exact(days, O, H, L, C, F, list(SYMS))[0])
 
-    looks = [14, 21, 30, 45, 60, 90]
-    grid = {}
-    for uni in (20, 8):
-        for lo in (False, True):
-            print(f"\n== 종목 {uni}개 · {'롱만' if lo else '롱·숏'} : 기간 N(줄) x 갈아타는 요일(7가지) 의 샤프(전체 기간) / 2024년 이후 샤프 ==")
-            allS, all24 = [], []
-            for look in looks:
-                row, row24 = [], []
-                for off in range(7):
-                    W = weights(tsmom_o(C, look, off), uni, lo)
-                    r, _, _ = simulate(W, O, C, F)
-                    s = stats(r, days, start=warm)
-                    row.append(s["sharpe"])
-                    row24.append(yr(r, 2024)[1])
-                    grid[(uni, lo, look, off)] = W
-                allS += row
-                all24 += row24
-                print(f"  N={look:3d}일  전체: " + " ".join(f"{v:+.2f}" for v in row) + f"  (중간 {np.median(row):+.2f})   2024~: " + " ".join(f"{v:+.2f}" for v in row24) + f"  (중간 {np.median(row24):+.2f})")
-            key = f"uni{uni}_{'long' if lo else 'ls'}"
-            res["rows"][key] = {"medianSharpe": float(np.median(allS)), "minSharpe": float(np.min(allS)), "maxSharpe": float(np.max(allS)),
-                                "posShare": float(np.mean(np.asarray(allS) > 0)), "median2024": float(np.median(all24)), "posShare2024": float(np.mean(np.asarray(all24) > 0))}
-            print(f"  42가지 요약: 전체 기간 샤프 중간 {np.median(allS):+.2f} (최저 {np.min(allS):+.2f} ~ 최고 {np.max(allS):+.2f}), +인 비율 {np.mean(np.asarray(allS) > 0) * 100:.0f}% | "
-                  f"2024년 이후 샤프 중간 {np.median(all24):+.2f} (최저 {np.min(all24):+.2f} ~ 최고 {np.max(all24):+.2f}), +인 비율 {np.mean(np.asarray(all24) > 0) * 100:.0f}%")
-
-    print("\n== 고르지 않고 전부 섞은 판 (기간 21·30·45·60일 x 요일 7가지의 평균 비중) — 실제로 돌린다면 이 모양 ==")
-    for uni in (20, 8):
-        for lo in (False, True):
-            W = sum(grid[(uni, lo, look, off)] for look in (21, 30, 45, 60) for off in range(7)) / 28.0
-            for label, kw, Wx in (("", {}, W), (" · 비용 2배", {"cost": COST * 2}, W), (" · 하루 늦게 체결", {}, np.concatenate([np.zeros((W.shape[0], 1)), W[:, :-1]], axis=1))):
-                r, turn, gross = simulate(Wx, O, C, F, **kw)
-                s = stats(r, days, turn, gross, start=warm)
-                a24, s24 = yr(r, 2024)
-                name = f"섞은 판 · 종목 {uni}개 · {'롱만' if lo else '롱·숏'}{label}"
-                res["rows"][name] = {**s, "cagr2024": a24, "sharpe2024": s24}
-                yy = " ".join(f"{y}:{v:+.0f}%" for y, v in s["years"].items())
-                print(f"{name:34s} 연 {s['cagr']:+6.1f}% 낙폭 {s['mdd']:6.1f}% 샤프 {s['sharpe']:+.2f} (t {s['t']:+.2f}) | 2024년 이후 연 {a24:+.1f}% 샤프 {s24:+.2f} | {yy} | 회전 {s['turnYr']:.0f}배/년 노출 {s['gross']:.2f}배")
+    print("\n== 오늘 기준 점수 (엔진이 낸 값과 대조용, 끝난 마지막 날 = " + dk(days[-1]) + ") ==")
+    ref = {}
+    for s in u18:
+        i = SYMS.index(s)
+        col = C[i]
+        col = col[np.isfinite(col)]
+        ts = trend_score(list(col[-(max(LOOKS) + SMOOTH + VOL_DAYS + 2):]))
+        if ts:
+            lv0 = trend_level(ts[0], 0.0)
+            held = pos.get(i)
+            ref[s] = {"score": round(ts[0], 4), "sc": round(ts[1], 4), "fromFlat": lv0, "close": float(col[-1]), "btHeld": held[3] if held else 0.0}
+            print(f"  {s.replace('USDT', ''):5s} 점수 {ts[0]:+.3f} · 비중 줄임 {ts[1]:.3f} · 빈 상태에서 시작하면 단계 {lv0:+.1f} · (검증에서 들고 있던 단계 {held[3] if held else 0:+.1f}) · 종가 {col[-1]:.6g}")
+    res["ref"] = ref
+    tot = sum(abs(v["fromFlat"]) * v["sc"] for v in ref.values()) / len(u18)
+    print(f"  빈 상태에서 오늘 시작하면: 롱 {sum(1 for v in ref.values() if v['fromFlat'] > 0)}개 · 숏 {sum(1 for v in ref.values() if v['fromFlat'] < 0)}개 · 쉼 {sum(1 for v in ref.values() if v['fromFlat'] == 0)}개 · 총 노출 {tot:.2f}배")
     with open("bt_summary.json", "w", encoding="utf-8") as f:
         json.dump(res, f, ensure_ascii=False, indent=1)
     print(f"\n끝 · {time.time() - t0:.0f}초")
