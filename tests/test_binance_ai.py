@@ -19,7 +19,7 @@ import binance_bot as bb  # noqa: E402
 import chamdom_bot as cb  # noqa: E402
 
 E = bb.Engine
-NAMES = ["ai_on", "ai_warn", "ai_equity", "ai_guard", "ai_snapshot", "ai_min_orders", "ai_sym_rec", "ai_flow_rec", "ai_prompt", "ai_call", "ai_open", "ai_apply", "ai_tick",
+NAMES = ["slow_mode", "slow_on", "ai_on", "ai_warn", "ai_equity", "ai_guard", "ai_snapshot", "ai_min_orders", "ai_sym_rec", "ai_flow_rec", "ai_prompt", "ai_call", "ai_open", "ai_apply", "ai_tick",
          "ai_note_close", "ai_view", "live_on", "live_ok", "live_skip", "arm_stop", "close_live"]
 PX = {"AAAUSDT": 10.0, "BBBUSDT": 20.0, "BTCUSDT": 50000.0, "ETHUSDT": 2500.0}
 
