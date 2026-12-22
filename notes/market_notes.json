@@ -608,6 +608,15 @@
     "https://www.fxstreet.com/cryptocurrencies/news/bitcoin-lost-over-65-from-its-record-high-what-went-wrong-and-what-comes-next-202612181322"
    ],
    "confirmed": false
+  },
+  {
+   "at": "2026-12-22T18:33:00+09:00",
+   "btcMove": "+1.5% 안팎(1h, 엔진 btcFlow 1.56)",
+   "summary": "18시대 BTC·알트 전체가 1h +1.5~2.6% 동반 반등(15시대 -1.7% 하락 뒤 되돌림, BTC 24h -0.7→+0.7%). 이 시각을 직접 설명하는 뉴스는 찾지 못함. 추정: 연말 얇은 유동성 속 기술적 반등.",
+   "sources": [
+    "https://news.bitcoin.com/market-updates/bitcoins-weekend-price-rally-above-47k-masks-mounting-christmas-selling-pressure/"
+   ],
+   "confirmed": false
   }
  ]
 }
